@@ -67,6 +67,9 @@ export interface DiscoveryEvidence {
   p_value?: number;
   sample_size: number;
   is_statistically_significant: boolean;
+  analysis_ref?: string;
+  assumptions?: string;
+  missing_data_treatment?: string;
 }
 
 export interface DiscoveryCard {

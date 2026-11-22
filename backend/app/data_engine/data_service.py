@@ -40,8 +40,12 @@ class DataService:
                     df = self.load_dataframe(ds_id)
                     
                     name = "Global Education, Digital Access & Economy (2000-2023)" if "education" in ds_id else "Climate, Weather & Agricultural Productivity (2005-2023)"
-                    desc = "Panel dataset spanning 20 countries with education spending, internet connectivity, and GDP per capita." if "education" in ds_id else "Agricultural yield and climate indicators across major agrarian nations."
-                    source = "World Bank DataBank & UNESCO UIS" if "education" in ds_id else "FAOSTAT & Copernicus Climate Data"
+                    desc = (
+                        "SYNTHETIC BENCHMARK DATASET — Designed using World Bank WDI & UNESCO UIS indicator definitions. "
+                        "Values are simulated for methodology demonstration and are not official country statistics. "
+                        "Panel dataset: 20 countries × 24 years = 480 rows."
+                    ) if "education" in ds_id else "Agricultural yield and climate indicators across major agrarian nations."
+                    source = "Calibrated Synthetic Benchmark (World Bank WDI & UNESCO UIS Definitions)" if "education" in ds_id else "FAOSTAT & Copernicus Climate Data"
                     
                     datasets.append(DatasetMeta(
                         id=ds_id,

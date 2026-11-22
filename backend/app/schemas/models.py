@@ -76,6 +76,9 @@ class DiscoveryEvidence(BaseModel):
     p_value: Optional[float] = None
     sample_size: int
     is_statistically_significant: bool
+    analysis_ref: Optional[str] = None
+    assumptions: Optional[str] = None
+    missing_data_treatment: Optional[str] = None
 
 class DiscoveryCard(BaseModel):
     id: str

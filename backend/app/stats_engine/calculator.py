@@ -69,7 +69,7 @@ class StatsCalculator:
             coefficient=round(float(model.params["const"]), 4),
             std_err=round(float(model.bse["const"]), 4),
             t_stat=round(float(model.tvalues["const"]), 4),
-            p_value=round(float(model.pvalues["const"]), 6),
+            p_value=float(model.pvalues["const"]),
             conf_lower=round(float(conf.loc["const", 0]), 4),
             conf_upper=round(float(conf.loc["const", 1]), 4)
         ))
@@ -81,7 +81,7 @@ class StatsCalculator:
                 coefficient=round(float(model.params[f]), 4),
                 std_err=round(float(model.bse[f]), 4),
                 t_stat=round(float(model.tvalues[f]), 4),
-                p_value=round(float(model.pvalues[f]), 6),
+                p_value=float(model.pvalues[f]),
                 conf_lower=round(float(conf.loc[f, 0]), 4),
                 conf_upper=round(float(conf.loc[f, 1]), 4)
             ))
@@ -100,7 +100,7 @@ class StatsCalculator:
             r_squared=round(float(model.rsquared), 4),
             adj_r_squared=round(float(model.rsquared_adj), 4),
             f_stat=round(float(model.fvalue), 3) if not np.isnan(model.fvalue) else 0.0,
-            f_pvalue=round(float(model.f_pvalue), 6) if not np.isnan(model.f_pvalue) else 0.0,
+            f_pvalue=float(model.f_pvalue) if not np.isnan(model.f_pvalue) else 0.0,
             n_observations=int(model.nobs),
             coefficients=coef_list,
             residuals_summary=res_summary

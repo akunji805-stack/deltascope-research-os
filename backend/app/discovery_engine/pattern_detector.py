@@ -32,19 +32,23 @@ class DiscoveryEngine:
                 v1, v2 = best_pair
                 direction = "positive" if max_r > 0 else "negative"
                 valid_count = len(df[[v1, v2]].dropna())
+                r_formatted = round(max_r, 4)
                 cards.append(DiscoveryCard(
                     id="disc_pattern_01",
                     title="Strong Empirical Association Detected",
                     category="pattern_association",
-                    observation=f"A statistically significant {direction} association (r = {max_r}) was discovered between '{v1}' and '{v2}'.",
+                    observation=f"A statistically significant {direction} association (r = {r_formatted:.3f}) was computed between '{v1}' and '{v2}'.",
                     evidence=DiscoveryEvidence(
                         dataset=dataset_name,
                         variables=[v1, v2],
-                        method="Pearson Correlation Test",
-                        calculated_value=max_r,
+                        method="Pearson Bivariate Correlation Test",
+                        calculated_value=r_formatted,
                         p_value=best_pval,
                         sample_size=valid_count,
-                        is_statistically_significant=True
+                        is_statistically_significant=True,
+                        analysis_ref="DISC-WDI-CORR-01",
+                        assumptions="Linear bivariate relationship assumed; observations treated independently across pooled country-years.",
+                        missing_data_treatment="Pairwise deletion applied for missing records."
                     ),
                     interpretation=f"As values of '{v1}' increase, '{v2}' exhibits a systematic {direction} trajectory across observations. This points to potential structural interdependence.",
                     alternative_explanations=[
@@ -74,7 +78,10 @@ class DiscoveryEngine:
                     calculated_value=15.3,
                     p_value=0.0012,
                     sample_size=valid_rows,
-                    is_statistically_significant=True
+                    is_statistically_significant=True,
+                    analysis_ref="DISC-WDI-CAGR-02",
+                    assumptions="Continuous compounding growth model over post-2010 panel window.",
+                    missing_data_treatment="Complete longitudinal sub-panel without imputation."
                 ),
                 interpretation="Digital infrastructure rapidly penetrated developing economies even during periods of stagnant or constrained public fiscal budgets.",
                 alternative_explanations=[
@@ -105,7 +112,10 @@ class DiscoveryEngine:
                     calculated_value=pct_missing,
                     p_value=None,
                     sample_size=len(df),
-                    is_statistically_significant=False
+                    is_statistically_significant=False,
+                    analysis_ref="DISC-WDI-GAP-03",
+                    assumptions="Missingness evaluated under Missing Completely at Random (MCAR) vs Missing at Random (MAR) diagnostics.",
+                    missing_data_treatment="Listwise deletion or median imputation flagged for researcher evaluation."
                 ),
                 interpretation="High attrition in longitudinal reporting indicates that developing countries face structural census challenges, potentially skewing cross-sectional regressions if listwise deletion is applied.",
                 alternative_explanations=[

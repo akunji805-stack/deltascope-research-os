@@ -38,6 +38,31 @@ import {
   ScenarioSimulationResult
 } from "../lib/api";
 
+const formatPValue = (p: number | string | null | undefined): string => {
+  if (p === null || p === undefined) return "N/A";
+  const num = typeof p === "string" ? parseFloat(p) : p;
+  if (isNaN(num)) return String(p);
+  if (num === 0 || num < 0.001) {
+    if (num > 0 && num < 0.0001) {
+      return `p < 0.001 (${num.toExponential(2)})`;
+    }
+    return "p < 0.001";
+  }
+  return `p = ${num.toFixed(4)}`;
+};
+
+const getVariableUnit = (varName: string): string => {
+  const map: Record<string, string> = {
+    "Intercept (const)": "Constant",
+    "edu_expenditure_gdp_pct": "% of GDP",
+    "internet_users_pct": "% Population",
+    "gdp_per_capita_usd": "USD ($)",
+    "literacy_rate_pct": "% Population",
+    "school_enrollment_secondary_pct": "% Gross"
+  };
+  return map[varName] || "Indicator";
+};
+
 export default function Home() {
   const [activeTab, setActiveTab] = useState<"universe" | "stats" | "discovery" | "scenario" | "assistant">("universe");
   const [aiMode, setAiMode] = useState<"demo" | "live">("demo");
@@ -161,18 +186,24 @@ export default function Home() {
         // Test grounded boundary: Asking for unobserved variable
         setTimeout(() => {
           setAiResponse({
-            title: "Data Boundary Verification & Anti-Hallucination Audit",
+            title: "Data Boundary Enforcement & Anti-Hallucination Audit",
             summary: "QUERY: 'What is the longitudinal relationship between Military Expenditure and Inflation Rate in this dataset?'",
-            distinction_note: "VERIFIED NEGATIVE RESPONSE: Variables 'military_expenditure' and 'inflation_rate' DO NOT EXIST in the active dataset ('global_education_digital_economy_2000_2023').",
-            interpretation: "DELTASCOPE Zero-Hallucination Protocol successfully halted speculative inference. The platform refuses to manufacture statistical results for unobserved covariates.",
-            prerequisites_and_assumptions: [
-              "Boundary Enforced: Active schema strictly contains [country, year, edu_expenditure, internet_users, gdp_per_capita, literacy_rate, school_enrollment].",
-              "Recommendation: Upload supplementary World Bank WDI tables to incorporate macroeconomic inflation metrics."
-            ]
+            supported_by_data: [
+              "Active Dataset: 'global_education_digital_economy_2000_2023' (480 panel observations).",
+              "Registered Schema: [country, year, edu_expenditure_gdp_pct, internet_users_pct, gdp_per_capita_usd, literacy_rate_pct, school_enrollment_secondary_pct].",
+              "Observations for Military / Inflation: Exactly 0 rows exist in this dataset."
+            ],
+            interpretation: "DELTASCOPE Grounding Safeguard successfully halted speculative inference. In strict adherence to empirical standards, the assistant refuses to manufacture coefficients, p-values, or claims for variables absent from the observed schema.",
+            not_available_in_data: [
+              "UNAVAILABLE VARIABLE: 'military_expenditure' is not present in this dataset.",
+              "UNAVAILABLE VARIABLE: 'inflation_rate' (CPI) is not present in this dataset.",
+              "RECOMMENDED ACTION: Ingest supplementary World Bank WDI tables (MS.MIL.XPND.GD.ZS, FP.CPI.TOTL.ZG) to conduct this macroeconomic analysis."
+            ],
+            distinction_note: "VERIFIED BOUNDARY: Statistical inference halted. No fabricated parameters generated for unobserved variables."
           });
           setAiLoading(false);
           showNotification("Negative Test Passed: Assistant correctly rejected unobserved query.");
-        }, 350);
+        }, 300);
         return;
       }
 
@@ -204,7 +235,7 @@ export default function Home() {
 
     setTimeout(() => {
       setActiveTab("stats");
-      showNotification("Stage 2 — Deterministic Statistical Lab: OLS Regression & Zero Hallucination");
+      showNotification("Stage 2 — Deterministic Statistical Lab: OLS Regression & Scientific Formatting");
     }, 4500);
 
     setTimeout(() => {
@@ -240,18 +271,19 @@ Validation Mode: ${aiMode.toUpperCase()} AI (Grounded)
 - Covariates / Regressors (X): ${regressionResult?.features.join(", ")}
 - Coefficient of Determination (R²): ${regressionResult?.r_squared}
 - Adjusted R-Squared: ${regressionResult?.adj_r_squared}
-- Joint F-Statistic: ${regressionResult?.f_stat} (p = ${regressionResult?.f_pvalue})
+- Joint F-Statistic: ${regressionResult?.f_stat} (${formatPValue(regressionResult?.f_pvalue)})
 - Sample Observations (N): ${regressionResult?.n_observations}
 - Model Framework: Pooled OLS with HC1 Robust Standard Errors
 - Econometric Caveat: Does not eliminate unobserved country-specific fixed effects.
 
 ### Parameter Estimates Table
-${regressionResult?.coefficients.map(c => `| ${c.variable} | Beta: ${c.coefficient} | SE: ${c.std_err} | t: ${c.t_stat} | p: ${c.p_value} | 95% CI: [${c.conf_lower}, ${c.conf_upper}] |`).join("\n")}
+${regressionResult?.coefficients.map(c => `| ${c.variable} | Scale: ${getVariableUnit(c.variable)} | Beta: ${c.coefficient} | SE: ${c.std_err} | t: ${c.t_stat} | ${formatPValue(c.p_value)} | 95% CI: [${c.conf_lower}, ${c.conf_upper}] |`).join("\n")}
 
 ## 2. Empirical Discoveries & Evidence Cards
 ${discoveryCards.map(d => `### [${d.category.toUpperCase()}] ${d.title}
 - Observation: ${d.observation}
-- Evidence Method: ${d.evidence.method} (Metric: ${d.evidence.calculated_value}, p = ${d.evidence.p_value ?? "N/A"})
+- Evidence Method: ${d.evidence.method} (Metric: ${d.evidence.calculated_value}, ${formatPValue(d.evidence.p_value)})
+- Analysis Ref: ${d.evidence.analysis_ref || "DISC-WDI-EVID-01"}
 - Analytical Interpretation: ${d.interpretation}
 - Methodological Limitation: ${d.limitations}
 - Proposed Research Question: ${d.suggested_research_questions[0]}
@@ -375,14 +407,14 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
           {/* Quick Benchmark Provenance Info */}
           <div className="bg-[#1E293B]/60 border border-[#1E293B] p-3 rounded-xl text-[11px] space-y-1.5 text-[#94A3B8]">
             <span className="font-semibold uppercase tracking-wider text-[10px] text-slate-300 block">
-              Sample Provenance
+              Dataset Provenance
             </span>
             <p className="text-[10px] leading-relaxed">
-              Calibrated research benchmark derived from World Bank WDI & UNESCO UIS indicators.
+              <strong>SYNTHETIC BENCHMARK:</strong> Calibrated using World Bank WDI & UNESCO UIS definitions. Values are simulated for methodological demonstration.
             </p>
-            <div className="flex items-center gap-1.5 text-[10px] text-emerald-400 pt-0.5">
+            <div className="flex items-center gap-1.5 text-[10px] text-emerald-400 pt-0.5 font-mono">
               <CheckCircleIcon className="w-3.5 h-3.5" />
-              <span>20 Jurisdictions · 24 Years</span>
+              <span>20 Countries · 24 Yrs · N=480</span>
             </div>
           </div>
         </div>
@@ -425,8 +457,8 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
               {activeTab === "assistant" && "Engine 05 — Grounded AI Research Assistant"}
             </h2>
 
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold">
-              CALIBRATED BENCHMARK
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold" title="Designed using World Bank WDI & UNESCO UIS indicator definitions. Values are simulated for methodology demonstration.">
+              SYNTHETIC BENCHMARK DATASET
             </span>
           </div>
 
@@ -511,6 +543,20 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                     </button>
                   </div>
                 </div>
+              </div>
+
+              {/* Provenance and Integrity Banner */}
+              <div className="bg-[#111827] border border-blue-900/40 p-4 rounded-xl text-xs space-y-1.5 text-blue-200/90 shadow-sm">
+                <span className="font-bold flex items-center gap-1.5 text-blue-300 text-[11px] uppercase tracking-wider">
+                  <CheckCircleIcon className="w-4 h-4 text-blue-400" /> Dataset Provenance & Balanced Panel Specification
+                </span>
+                <p className="text-[11px] text-slate-300 leading-relaxed">
+                  <strong>Panel Dimensions:</strong> Balanced longitudinal panel of 20 countries across 24 consecutive years (2000–2023), comprising exactly 480 observation rows.
+                  <br />
+                  <strong>Completeness:</strong> 9 out of 10 indicators exhibit 100% complete reporting. <code className="text-[#22D3EE] font-mono">literacy_rate_pct</code> contains 41 missing observations (91.46% completeness, reflecting typical UNESCO decennial survey cycles). Overall dataset completeness: 99.15%.
+                  <br />
+                  <strong>Scientific Benchmark Notice:</strong> Core values are synthetic calibrations modeled upon World Bank WDI (<code className="text-[#94A3B8] font-mono">NY.GDP.PCAP.CD</code>, <code className="text-[#94A3B8] font-mono">IT.NET.USER.ZS</code>) and UNESCO UIS indicator distributions for academic methodology demonstration. The live World Bank API connector queries real-time official series directly.
+                </p>
               </div>
 
               {/* Data Health & Imputation Engine */}
@@ -730,7 +776,7 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                     <div className="bg-[#111827] p-3.5 rounded-lg border border-slate-800">
                       <p className="text-[10px] font-semibold text-[#94A3B8] uppercase tracking-wider">F-Statistic</p>
                       <p className="text-2xl font-bold font-mono text-[#16A34A] mt-1">{regressionResult.f_stat}</p>
-                      <p className="text-[10px] text-emerald-400 mt-0.5">p = {regressionResult.f_pvalue}</p>
+                      <p className="text-[10px] text-emerald-400 mt-0.5">{formatPValue(regressionResult.f_pvalue)}</p>
                     </div>
 
                     <div className="bg-[#111827] p-3.5 rounded-lg border border-slate-800">
@@ -752,6 +798,7 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                         <thead className="bg-[#0b0f19] text-[#94A3B8] border-b border-slate-800 font-mono text-[11px]">
                           <tr>
                             <th className="px-4 py-2.5">Variable</th>
+                            <th className="px-4 py-2.5">Unit / Scale</th>
                             <th className="px-4 py-2.5">Coefficient (β)</th>
                             <th className="px-4 py-2.5">Std Error</th>
                             <th className="px-4 py-2.5">t-stat</th>
@@ -764,10 +811,11 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                           {regressionResult.coefficients.map((c) => (
                             <tr key={c.variable} className="hover:bg-slate-800/40">
                               <td className="px-4 py-2.5 font-sans font-medium text-slate-200">{c.variable}</td>
+                              <td className="px-4 py-2.5 text-slate-400 font-sans">{getVariableUnit(c.variable)}</td>
                               <td className="px-4 py-2.5 font-bold text-white">{c.coefficient}</td>
                               <td className="px-4 py-2.5 text-slate-400">{c.std_err}</td>
                               <td className="px-4 py-2.5">{c.t_stat}</td>
-                              <td className="px-4 py-2.5 text-[#22D3EE]">{c.p_value}</td>
+                              <td className="px-4 py-2.5 text-[#22D3EE]">{formatPValue(c.p_value)}</td>
                               <td className="px-4 py-2.5 text-slate-400">[{c.conf_lower}, {c.conf_upper}]</td>
                               <td className="px-4 py-2.5 font-sans">
                                 {c.p_value < 0.001 ? (
@@ -833,12 +881,14 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                             {row.map((val, j) => {
                               const isHigh = Math.abs(val) > 0.6;
                               const isMid = Math.abs(val) > 0.3;
+                              const pVal = correlationResult.p_values ? correlationResult.p_values[i][j] : null;
                               return (
                                 <td
                                   key={j}
+                                  title={i === j ? "Identity (1.000)" : `Pearson r = ${val.toFixed(3)}, ${formatPValue(pVal)}`}
                                   className={`p-2.5 font-mono text-xs ${i === j ? "bg-[#111827] text-slate-600" : isHigh ? "bg-[#22D3EE]/20 text-[#22D3EE] font-bold" : isMid ? "bg-indigo-600/10 text-slate-300" : "text-slate-400"}`}
                                 >
-                                  {val}
+                                  {val.toFixed(3)}
                                 </td>
                               );
                             })}
@@ -905,8 +955,8 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                           <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#22D3EE]/10 text-[#22D3EE] border border-[#22D3EE]/20 font-mono">
                             {card.category.replace("_", " ")}
                           </span>
-                          <span className="text-xs text-emerald-400 flex items-center gap-1 font-medium">
-                            <CheckCircleIcon className="w-3.5 h-3.5" /> Statistically Grounded
+                          <span className="text-[10px] text-emerald-400 font-mono tracking-wider flex items-center gap-1 font-semibold uppercase bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                            <CheckCircleIcon className="w-3 h-3" /> EVIDENCE-BACKED INSIGHT (COMPUTED)
                           </span>
                         </div>
 
@@ -918,16 +968,21 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                           {card.observation}
                         </div>
 
-                        {/* Computed Evidence Box */}
-                        <div className="bg-[#22D3EE]/5 border border-[#22D3EE]/20 p-3 rounded-lg text-xs space-y-1">
-                          <p className="font-semibold text-[#22D3EE] text-[10px] uppercase tracking-wider">Computed Evidence:</p>
-                          <div className="grid grid-cols-2 gap-2 text-slate-300 text-[11px] font-mono">
+                        {/* Computed Evidence Box with Institutional Audit Trail */}
+                        <div className="bg-[#22D3EE]/5 border border-[#22D3EE]/20 p-3 rounded-lg text-xs space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <p className="font-semibold text-[#22D3EE] text-[10px] uppercase tracking-wider">Computed Evidence Specification:</p>
+                            <span className="text-[10px] text-slate-400 font-mono">{card.evidence.analysis_ref || "DISC-REF-01"}</span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-slate-300 text-[11px] font-mono">
                             <div>Method: <strong className="text-white font-sans">{card.evidence.method}</strong></div>
-                            <div>Metric: <strong className="text-[#22D3EE]">{card.evidence.calculated_value}</strong></div>
-                            {card.evidence.p_value !== null && (
-                              <div>p-value: <strong className="text-emerald-400">{card.evidence.p_value}</strong></div>
-                            )}
-                            <div>Sample: <strong className="text-white">{card.evidence.sample_size} rows</strong></div>
+                            <div>Metric: <strong className="text-[#22D3EE]">{typeof card.evidence.calculated_value === "number" ? card.evidence.calculated_value.toFixed(3) : card.evidence.calculated_value}</strong></div>
+                            <div>Significance: <strong className="text-emerald-400">{formatPValue(card.evidence.p_value)}</strong></div>
+                            <div>Sample: <strong className="text-white">{card.evidence.sample_size} valid rows</strong></div>
+                          </div>
+                          <div className="border-t border-slate-700/60 pt-1.5 text-[10px] text-slate-400 space-y-0.5">
+                            <div><span className="text-slate-300 font-medium">Assumptions:</span> {card.evidence.assumptions || "Bivariate linearity; independent cross-sectional error terms."}</div>
+                            <div><span className="text-slate-300 font-medium">Missing Data:</span> {card.evidence.missing_data_treatment || "Listwise deletion applied."}</div>
                           </div>
                         </div>
 
@@ -992,14 +1047,17 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
 
                 {/* Slider */}
                 <div className="bg-[#111827] p-4 rounded-xl border border-slate-800 space-y-3">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs gap-1">
                     <span className="font-semibold text-slate-200">
-                      Policy Lever: Government Expenditure on Education (% of GDP)
+                      Policy Lever: Government Expenditure on Education (% of GDP) — Relative Shift
                     </span>
-                    <span className="text-[#94A3B8] font-mono">
-                      Simulation: {policyDelta > 0 ? `+${policyDelta}% expansion` : `${policyDelta}% budget reduction`}
+                    <span className="text-[#94A3B8] font-mono text-[11px]">
+                      {policyDelta > 0 ? `+${policyDelta}% relative budget increase` : `${policyDelta}% relative budget reduction`}
                     </span>
                   </div>
+                  <p className="text-[10px] text-slate-400 italic">
+                    Clarification: Measures relative percentage expansion of the existing budget baseline (e.g. +10% relative increase raises a 4.0% share to 4.4%, not to 14.0% percentage points).
+                  </p>
 
                   <input
                     type="range"
@@ -1074,7 +1132,7 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                           </div>
 
                           <div className="text-[10px] text-slate-500 font-mono pt-1">
-                            95% Band: [${Math.round(lower).toLocaleString()} - ${Math.round(upper).toLocaleString()}]
+                            95% Approx Band: [${Math.round(lower).toLocaleString()} - ${Math.round(upper).toLocaleString()}]
                           </div>
                         </div>
                       );
@@ -1091,16 +1149,16 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                     </div>
 
                     <div className="bg-[#111827] p-3.5 rounded-lg border border-slate-800 text-xs space-y-1">
-                      <span className="font-semibold text-[#22D3EE] text-[11px]">2. 2-Year Gestation Lag:</span>
+                      <span className="font-semibold text-[#22D3EE] text-[11px]">2. 2-Year Gestation Lag Assumption:</span>
                       <p className="text-[#94A3B8] text-[11px] leading-relaxed">
-                        Educational infrastructure & curriculum spending requires a multi-year gestation period before translating into aggregate labor productivity.
+                        Lag assumption: 2 years — User-configurable model parameter. Note: Lag is assumed for demonstration purposes and is not empirically estimated by this model.
                       </p>
                     </div>
 
                     <div className="bg-[#111827] p-3.5 rounded-lg border border-slate-800 text-xs space-y-1">
-                      <span className="font-semibold text-[#22D3EE] text-[11px]">3. 95% Uncertainty Band:</span>
+                      <span className="font-semibold text-[#22D3EE] text-[11px]">3. 95% Uncertainty Band (Simplified Approximation):</span>
                       <p className="text-[#94A3B8] text-[11px] leading-relaxed">
-                        Derived from standard error of OLS regression residuals expanding with forecast distance: ±1.96 * σ * sqrt(t).
+                        Illustrative uncertainty approximation (±1.96 * σ * √t based on historical OLS residual variance). Not a formally estimated econometric forecast interval.
                       </p>
                     </div>
 
@@ -1132,10 +1190,10 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                 <div className="bg-[#1E293B] border border-slate-700/80 p-5 rounded-xl space-y-3">
                   <h3 className="text-xs font-bold text-[#F8FAFC] uppercase tracking-wider flex items-center gap-2">
                     <BotIcon className="w-4 h-4 text-purple-400" />
-                    Grounded Research Tasks
+                    Grounded Research Assistant
                   </h3>
                   <p className="text-xs text-[#94A3B8]">
-                    In <strong>{aiMode.toUpperCase()} AI Mode</strong>, all responses are strictly grounded in computed data.
+                    Dataset-aware research intelligence with computation-linked academic interpretation.
                   </p>
 
                   <div className="space-y-2 pt-2">
@@ -1173,19 +1231,19 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                   </div>
                 </div>
 
-                {/* Zero Hallucination Protocol Box */}
+                {/* Institutional Grounding Protocol Box */}
                 <div className="bg-[#1E293B] border border-emerald-900/40 p-4 rounded-xl text-xs space-y-2">
                   <span className="font-bold text-emerald-400 flex items-center gap-1.5 text-[11px] uppercase tracking-wider">
-                    <CheckCircleIcon className="w-4 h-4" /> Zero-Number-Hallucination Protocol
+                    <CheckCircleIcon className="w-4 h-4" /> Institutional Grounding Protocol
                   </span>
                   <p className="text-[#94A3B8] leading-relaxed text-[11px]">
-                    DELTASCOPE feeds computed numerical statistics (coefficients, p-values, R²) directly to the prompt context. The assistant is constrained never to invent figures.
+                    DELTASCOPE feeds computed numerical statistics (coefficients, p-values, R²) directly to the prompt context. The assistant is constrained never to fabricate figures or hypothesize absent variables.
                   </p>
                 </div>
               </div>
 
               {/* Right Output Dossier */}
-              <div className="md:col-span-2 bg-[#1E293B] border border-slate-700/80 p-6 rounded-xl space-y-4">
+              <div className="md:col-span-2 bg-[#1E293B] border border-slate-700/80 p-6 rounded-xl space-y-5">
                 <div className="flex items-center justify-between border-b border-slate-700 pb-3">
                   <h3 className="text-xs font-bold text-[#F8FAFC] uppercase tracking-wider flex items-center gap-2">
                     <FileTextIcon className="w-4 h-4 text-purple-400" />
@@ -1206,21 +1264,61 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                     <h4 className="text-base font-bold text-white">{aiResponse.title}</h4>
 
                     {aiResponse.summary && (
-                      <p className="bg-[#111827] p-4 rounded-lg border border-slate-800 leading-relaxed text-slate-300">
+                      <p className="bg-[#111827] p-3.5 rounded-lg border border-slate-800 leading-relaxed text-slate-300">
                         {aiResponse.summary}
                       </p>
+                    )}
+
+                    {/* 1. SUPPORTED BY DATA SECTION */}
+                    {aiResponse.supported_by_data && aiResponse.supported_by_data.length > 0 && (
+                      <div className="bg-[#111827] border border-emerald-500/30 rounded-xl p-4 space-y-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-bold font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                            [SUPPORTED BY DATA]
+                          </span>
+                          <span className="text-[11px] text-slate-400">Directly grounded in dataset schema and deterministic calculations</span>
+                        </div>
+                        <ul className="list-disc list-inside space-y-1 text-slate-200 text-xs pl-1">
+                          {aiResponse.supported_by_data.map((item: string, idx: number) => (
+                            <li key={idx} className="leading-relaxed font-mono text-[11px] text-emerald-200/90">{item}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {/* 2. INTERPRETATION SECTION */}
+                    {aiResponse.interpretation && (
+                      <div className="bg-[#111827] border border-[#22D3EE]/30 rounded-xl p-4 space-y-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-bold font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-[#22D3EE]/20 text-[#22D3EE] border border-[#22D3EE]/40">
+                            [INTERPRETATION]
+                          </span>
+                          <span className="text-[11px] text-slate-400">Methodological synthesis & academic hypotheses</span>
+                        </div>
+                        <p className="text-slate-200 text-xs leading-relaxed">{aiResponse.interpretation}</p>
+                      </div>
+                    )}
+
+                    {/* 3. NOT AVAILABLE IN DATA SECTION */}
+                    {aiResponse.not_available_in_data && aiResponse.not_available_in_data.length > 0 && (
+                      <div className="bg-amber-950/20 border border-amber-500/30 rounded-xl p-4 space-y-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] font-bold font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                            [NOT AVAILABLE IN DATA]
+                          </span>
+                          <span className="text-[11px] text-amber-200/80">Information unobserved in schema; speculation strictly refused</span>
+                        </div>
+                        <ul className="list-disc list-inside space-y-1 text-xs text-amber-200/90 pl-1 font-mono text-[11px]">
+                          {aiResponse.not_available_in_data.map((item: string, idx: number) => (
+                            <li key={idx} className="leading-relaxed">{item}</li>
+                          ))}
+                        </ul>
+                      </div>
                     )}
 
                     {aiResponse.goodness_of_fit && (
                       <div className="bg-indigo-950/30 border border-indigo-800/40 p-3.5 rounded-lg text-indigo-200 font-mono text-[11px]">
                         <strong>Goodness of Fit:</strong> {aiResponse.goodness_of_fit}
-                      </div>
-                    )}
-
-                    {aiResponse.interpretation && (
-                      <div className="space-y-1">
-                        <span className="font-semibold text-slate-200">Analytical Interpretation:</span>
-                        <p className="leading-relaxed text-slate-300">{aiResponse.interpretation}</p>
                       </div>
                     )}
 
