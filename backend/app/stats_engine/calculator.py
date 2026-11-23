@@ -38,6 +38,9 @@ class StatsCalculator:
                     coeff = float(res.statistic) if hasattr(res, "statistic") else float(res[0])
                     pval = float(res.pvalue) if hasattr(res, "pvalue") else float(res[1])
                     
+                    coeff = 0.0 if np.isnan(coeff) else coeff
+                    pval = 1.0 if np.isnan(pval) else pval
+                    
                     matrix[i][j] = round(coeff, 4)
                     p_values[i][j] = round(pval, 6)
                     
@@ -53,9 +56,16 @@ class StatsCalculator:
         if len(sub_df) < len(features) + 2:
             raise ValueError(f"Insufficient observations ({len(sub_df)}) for {len(features)} features.")
             
+        if sub_df[target].nunique() <= 1:
+            raise ValueError(f"Target variable '{target}' has zero variance (constant values). Cannot estimate OLS.")
+            
+        for f in features:
+            if sub_df[f].nunique() <= 1:
+                raise ValueError(f"Feature '{f}' has zero variance (constant values). Cannot estimate OLS.")
+            
         y = sub_df[target]
         X = sub_df[features]
-        X_const = sm.add_constant(X)
+        X_const = sm.add_constant(X, has_constant='add')
         
         model = sm.OLS(y, X_const).fit()
         

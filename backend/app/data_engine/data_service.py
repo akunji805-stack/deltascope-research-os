@@ -188,7 +188,7 @@ class DataService:
         """Live World Bank API Connector with Graceful Fallback"""
         url = f"https://api.worldbank.org/v2/country/{country}/indicator/{indicator}?date={start_year}:{end_year}&format=json&per_page=100"
         try:
-            async with httpx.AsyncClient(timeout=6.0) as client:
+            async with httpx.AsyncClient(timeout=2.5) as client:
                 res = await client.get(url)
                 if res.status_code == 200:
                     data = res.json()

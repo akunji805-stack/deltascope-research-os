@@ -20,7 +20,7 @@ def test_full_pipeline():
     assert r.status_code == 200
     datasets = r.json()
     assert len(datasets) >= 1
-    ds_id = datasets[0]["id"]
+    ds_id = next((d["id"] for d in datasets if "education" in d["id"]), datasets[0]["id"])
     print(f"[PASS] 2. Dataset Catalog: Found {len(datasets)} datasets. Target: {ds_id}")
     
     # 3. Preview & Column Summaries
