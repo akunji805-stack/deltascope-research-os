@@ -99,7 +99,7 @@ def calculate_correlation(req: CorrelationRequest):
 def calculate_regression(req: RegressionRequest):
     try:
         df = data_service.load_dataframe(req.dataset_id)
-        return stats_calculator.calculate_regression(df, target=req.target_variable, features=req.feature_variables)
+        return stats_calculator.calculate_regression(df, target=req.target_variable, features=req.feature_variables, model_type=req.model_type)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="Dataset not found")
     except ValueError as ve:

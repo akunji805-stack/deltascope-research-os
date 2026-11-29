@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 :root {
-  --background: #111827;
-  --foreground: #F8FAFC;
+  --background: #FAF8FF;
+  --foreground: #1E1B4B;
 }
 
 body {
@@ -12,21 +12,21 @@ body {
   overflow-x: hidden;
 }
 
-/* Custom Sleek Scrollbar */
+/* Custom Sleek Lavender Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b0f19;
+  background: #F5F3FF;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1E293B;
+  background: #DDD6FE;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: #C4B5FD;
 }

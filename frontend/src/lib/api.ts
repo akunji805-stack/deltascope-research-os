@@ -36,9 +36,18 @@ export interface RegressionCoefficient {
   conf_upper: number;
 }
 
+export interface EconometricDiagnostics {
+  durbin_watson: number;
+  jarque_bera_stat: number;
+  jarque_bera_pvalue: number;
+  vif: Record<string, number>;
+  model_specification: string;
+}
+
 export interface RegressionResult {
   target_variable: string;
   features: string[];
+  model_type?: string;
   r_squared: number;
   adj_r_squared: number;
   f_stat: number;
@@ -51,6 +60,7 @@ export interface RegressionResult {
     min: number;
     max: number;
   };
+  diagnostics?: EconometricDiagnostics;
 }
 
 export interface CorrelationResult {
@@ -144,11 +154,11 @@ export async function runCorrelation(dataset_id: string, variables?: string[]): 
   return res.json();
 }
 
-export async function runRegression(dataset_id: string, target_variable: string, feature_variables: string[]): Promise<RegressionResult> {
+export async function runRegression(dataset_id: string, target_variable: string, feature_variables: string[], model_type = "pooled_ols"): Promise<RegressionResult> {
   const res = await fetch(`${API_BASE}/stats/regression`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ dataset_id, target_variable, feature_variables })
+    body: JSON.stringify({ dataset_id, target_variable, feature_variables, model_type })
   });
   if (!res.ok) throw new Error("Failed to run regression");
   return res.json();

@@ -37,6 +37,7 @@ class RegressionRequest(BaseModel):
     dataset_id: str
     target_variable: str
     feature_variables: List[str]
+    model_type: str = "pooled_ols"  # 'pooled_ols' or 'fixed_effects'
 
 class RegressionCoefficient(BaseModel):
     variable: str
@@ -47,9 +48,17 @@ class RegressionCoefficient(BaseModel):
     conf_lower: float
     conf_upper: float
 
+class EconometricDiagnostics(BaseModel):
+    durbin_watson: float
+    jarque_bera_stat: float
+    jarque_bera_pvalue: float
+    vif: Dict[str, float]
+    model_specification: str = "Pooled OLS"
+
 class RegressionResult(BaseModel):
     target_variable: str
     features: List[str]
+    model_type: str = "pooled_ols"
     r_squared: float
     adj_r_squared: float
     f_stat: float
@@ -57,6 +66,7 @@ class RegressionResult(BaseModel):
     n_observations: int
     coefficients: List[RegressionCoefficient]
     residuals_summary: Dict[str, float]
+    diagnostics: Optional[EconometricDiagnostics] = None
 
 class CorrelationRequest(BaseModel):
     dataset_id: str
