@@ -61,28 +61,54 @@ async def upload_dataset(
     dataset_name: Optional[str] = Form(None),
     source_link: Optional[str] = Form(None)
 ):
-    if not file.filename.endswith(".csv"):
-        raise HTTPException(status_code=400, detail="Only CSV files are currently supported in this prototype.")
+    ext = os.path.splitext(file.filename)[1].lower()
+    if ext not in [".csv", ".tsv", ".txt", ".json", ".xlsx", ".xls"]:
+        raise HTTPException(status_code=400, detail="Supported document formats: CSV, TSV, TXT, JSON, or Excel.")
         
-    safe_name = (dataset_name or file.filename.replace(".csv", "")).lower().replace(" ", "_").replace("-", "_")
+    safe_name = (dataset_name or os.path.splitext(file.filename)[0]).lower().replace(" ", "_").replace("-", "_")
+    # Clean characters
+    safe_name = "".join(c for c in safe_name if c.isalnum() or c == "_")
+    if not safe_name:
+        safe_name = "uploaded_dataset"
+        
     dest_path = os.path.join(UPLOADS_DIR, f"{safe_name}.csv")
+    temp_path = os.path.join(UPLOADS_DIR, f"temp_{file.filename}")
     
-    with open(dest_path, "wb") as buffer:
+    with open(temp_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
+        
+    try:
+        if ext in [".xlsx", ".xls"]:
+            df = pd.read_excel(temp_path)
+        elif ext == ".json":
+            df = pd.read_json(temp_path)
+        elif ext == ".tsv":
+            df = pd.read_csv(temp_path, sep="\t")
+        else:
+            try:
+                df = pd.read_csv(temp_path)
+            except Exception:
+                df = pd.read_csv(temp_path, sep=None, engine="python")
+                
+        # Save as standard CSV
+        df.to_csv(dest_path, index=False)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
         
     # Invalidate cache if reloaded
     if safe_name in data_service.cached_dfs:
         del data_service.cached_dfs[safe_name]
         
-    df = data_service.load_dataframe(safe_name)
+    df_loaded = data_service.load_dataframe(safe_name)
     return {
         "status": "success",
         "dataset_id": safe_name,
-        "name": dataset_name or safe_name.title(),
-        "source_link": source_link or "User Upload",
-        "row_count": len(df),
-        "column_count": len(df.columns),
-        "columns": list(df.columns)
+        "name": dataset_name or safe_name.replace("_", " ").title(),
+        "source_link": source_link or "User Uploaded Document",
+        "row_count": len(df_loaded),
+        "column_count": len(df_loaded.columns),
+        "columns": list(df_loaded.columns)
     }
 
 @router.post("/stats/correlation", response_model=CorrelationResult)

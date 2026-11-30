@@ -116,6 +116,22 @@ export interface ScenarioSimulationResult {
 
 const API_BASE = "http://localhost:8000/api";
 
+export async function uploadDatasetFile(file: File, datasetName?: string): Promise<any> {
+  const formData = new FormData();
+  formData.append("file", file);
+  if (datasetName) formData.append("dataset_name", datasetName);
+  
+  const res = await fetch(`${API_BASE}/datasets/upload`, {
+    method: "POST",
+    body: formData
+  });
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.detail || "Failed to upload document");
+  }
+  return res.json();
+}
+
 export async function fetchDatasets(): Promise<DatasetMeta[]> {
   const res = await fetch(`${API_BASE}/datasets`);
   if (!res.ok) throw new Error("Failed to fetch datasets");

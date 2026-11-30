@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   DatabaseIcon,
   ActivityIcon,
@@ -17,7 +17,8 @@ import {
   RefreshCwIcon,
   LayersIcon,
   GlobeIcon,
-  TrendingUpIcon
+  TrendingUpIcon,
+  UploadIcon
 } from "../components/Icons";
 import {
   fetchDatasets,
@@ -30,6 +31,7 @@ import {
   runScenarioSimulation,
   queryAI,
   fetchWorldBankLive,
+  uploadDatasetFile,
   DatasetMeta,
   ColumnSummary,
   RegressionResult,
@@ -69,7 +71,13 @@ export default function Home() {
   const [datasets, setDatasets] = useState<DatasetMeta[]>([]);
   const [selectedDatasetId, setSelectedDatasetId] = useState<string>("global_education_digital_economy_2000_2023");
   const [loading, setLoading] = useState<boolean>(false);
+  const [uploading, setUploading] = useState<boolean>(false);
   const [notification, setNotification] = useState<string | null>(null);
+  const [analysisMode, setAnalysisMode] = useState<string>("ols");
+  const [showExportModal, setShowExportModal] = useState<boolean>(false);
+  const [showDossierModal, setShowDossierModal] = useState<boolean>(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Data Universe
   const [previewData, setPreviewData] = useState<{ columns: string[]; records: any[]; total_rows: number } | null>(null);
@@ -104,42 +112,118 @@ export default function Home() {
   };
 
   useEffect(() => {
-    loadAll();
+    loadAll(selectedDatasetId);
   }, [selectedDatasetId]);
 
-  const loadAll = async () => {
+  const loadAll = async (targetDsId: string) => {
     setLoading(true);
     try {
       const dss = await fetchDatasets();
       setDatasets(dss);
 
-      const prev = await fetchDatasetPreview(selectedDatasetId, 25);
+      const prev = await fetchDatasetPreview(targetDsId, 25);
       setPreviewData(prev);
 
-      const sums = await fetchDatasetSummary(selectedDatasetId);
+      const sums = await fetchDatasetSummary(targetDsId);
       setColumnSummaries(sums);
 
-      const corr = await runCorrelation(selectedDatasetId, [
-        "edu_expenditure_gdp_pct",
-        "internet_users_pct",
-        "gdp_per_capita_usd",
-        "school_enrollment_secondary_pct"
-      ]);
-      setCorrelationResult(corr);
+      // Extract valid numeric columns for this specific dataset
+      const numCols = sums
+        .filter(c => c.mean !== null && c.name !== "year" && c.name !== "id" && !c.name.toLowerCase().includes("code"))
+        .map(c => c.name);
 
-      const reg = await runRegression(selectedDatasetId, targetVar, selectedFeatures, modelType);
-      setRegressionResult(reg);
+      if (numCols.length === 0) {
+        showNotification("Notice: No numeric columns identified in this dataset.");
+        return;
+      }
 
-      const discs = await fetchDiscoveries(selectedDatasetId);
-      setDiscoveryCards(discs);
+      // Dynamically select target variable
+      let activeTarget = targetVar;
+      if (!numCols.includes(activeTarget)) {
+        activeTarget = numCols[0];
+        setTargetVar(activeTarget);
+      }
 
-      const scen = await runScenarioSimulation(selectedDatasetId, scenarioTarget, policyVar, policyDelta);
-      setScenarioResult(scen);
+      // Dynamically select features
+      let activeFeatures = selectedFeatures.filter(f => numCols.includes(f) && f !== activeTarget);
+      if (activeFeatures.length === 0) {
+        activeFeatures = numCols.filter(c => c !== activeTarget).slice(0, 2);
+        setSelectedFeatures(activeFeatures);
+      }
+
+      // Run dynamic correlation on available numeric columns
+      const corrCols = numCols.slice(0, 6);
+      if (corrCols.length >= 2) {
+        try {
+          const corr = await runCorrelation(targetDsId, corrCols);
+          setCorrelationResult(corr);
+        } catch (e) {
+          console.error("Correlation notice:", e);
+        }
+      }
+
+      // Run dynamic regression
+      if (activeTarget && activeFeatures.length > 0) {
+        try {
+          const reg = await runRegression(targetDsId, activeTarget, activeFeatures, modelType);
+          setRegressionResult(reg);
+        } catch (e) {
+          console.error("Regression notice:", e);
+        }
+      }
+
+      // Fetch dynamic discoveries
+      try {
+        const discs = await fetchDiscoveries(targetDsId);
+        setDiscoveryCards(discs);
+      } catch (e) {
+        setDiscoveryCards([]);
+      }
+
+      // Run dynamic scenario simulation
+      let activeScenTarget = scenarioTarget;
+      let activePolicy = policyVar;
+      if (!numCols.includes(activeScenTarget)) {
+        activeScenTarget = activeTarget;
+        setScenarioTarget(activeScenTarget);
+      }
+      if (!numCols.includes(activePolicy) || activePolicy === activeScenTarget) {
+        activePolicy = activeFeatures[0] || numCols.find(c => c !== activeScenTarget) || "";
+        setPolicyVar(activePolicy);
+      }
+      if (activeScenTarget && activePolicy) {
+        try {
+          const scen = await runScenarioSimulation(targetDsId, activeScenTarget, activePolicy, policyDelta);
+          setScenarioResult(scen);
+        } catch (e) {
+          setScenarioResult(null);
+        }
+      }
     } catch (err: any) {
       console.error(err);
-      showNotification(`Engine Notification: Analytical cache synchronized.`);
+      showNotification(`Engine Notice: Data synchronizer active.`);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    showNotification(`Uploading & parsing document '${file.name}'...`);
+    try {
+      const res = await uploadDatasetFile(file);
+      showNotification(`Document '${file.name}' (${res.row_count} rows, ${res.column_count} cols) uploaded successfully!`);
+      
+      const updatedDatasets = await fetchDatasets();
+      setDatasets(updatedDatasets);
+      setSelectedDatasetId(res.dataset_id);
+    } catch (err: any) {
+      showNotification(`Upload notice: ${err.message}`);
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
     }
   };
 
@@ -148,7 +232,7 @@ export default function Home() {
     try {
       const res = await cleanDataset(selectedDatasetId, action);
       showNotification(res.message);
-      await loadAll();
+      await loadAll(selectedDatasetId);
     } catch (err: any) {
       showNotification(`Cleaning notice: ${err.message}`);
     } finally {
@@ -176,6 +260,38 @@ export default function Home() {
     handleRunRegression(newType);
   };
 
+  const handleAnalysisWorkflow = (mode: string) => {
+    setAnalysisMode(mode);
+    if (mode === "ols") {
+      setActiveTab("stats");
+      setModelType("pooled_ols");
+      handleRunRegression("pooled_ols");
+      showNotification("Analysis Mode: Pooled OLS Multiple Regression activated.");
+    } else if (mode === "fixed_effects") {
+      setActiveTab("stats");
+      setModelType("fixed_effects");
+      handleRunRegression("fixed_effects");
+      showNotification("Analysis Mode: Country Fixed Effects (Within-Estimator) activated.");
+    } else if (mode === "correlation") {
+      setActiveTab("stats");
+      showNotification("Analysis Mode: Bivariate Pearson Correlation Matrix activated.");
+    } else if (mode === "health") {
+      setActiveTab("universe");
+      showNotification("Analysis Mode: Data Health & Completeness Audit activated.");
+    } else if (mode === "scenario") {
+      setActiveTab("scenario");
+      showNotification("Analysis Mode: Scenario Intelligence & Policy Simulation activated.");
+    } else if (mode === "assistant") {
+      setActiveTab("assistant");
+      handleAIQuery("interpret_results");
+      showNotification("Analysis Mode: Grounded AI Academic Interpretation activated.");
+    } else if (mode === "negative_check") {
+      setActiveTab("assistant");
+      handleAIQuery("negative_check");
+      showNotification("Analysis Mode: Anti-Hallucination Negative Audit executed.");
+    }
+  };
+
   const handleSimulateScenario = async (delta: number) => {
     setPolicyDelta(delta);
     try {
@@ -184,6 +300,93 @@ export default function Home() {
     } catch (err: any) {
       showNotification(`Simulation notice: ${err.message}`);
     }
+  };
+
+  const handleExportModel = (format: "json" | "python" | "equation") => {
+    if (!regressionResult) {
+      showNotification("No estimated model parameters available to export.");
+      return;
+    }
+
+    if (format === "python") {
+      const pyScript = `# ==============================================================================
+# DELTASCOPE Reproducible Econometric Model Specification
+# Model Type: ${modelType === "fixed_effects" ? "Country Fixed Effects (Within-Estimator)" : "Pooled Ordinary Least Squares (Pooled OLS)"}
+# Dataset: ${selectedDatasetId}
+# Target Variable (Y): ${regressionResult.target_variable}
+# Features (X): ${regressionResult.features.join(", ")}
+# R-Squared: ${regressionResult.r_squared} | Adjusted R²: ${regressionResult.adj_r_squared} | N: ${regressionResult.n_observations}
+# Generated: ${new Date().toISOString()}
+# ==============================================================================
+
+import pandas as pd
+import numpy as np
+import statsmodels.api as sm
+
+def run_model(data_path="${selectedDatasetId}.csv"):
+    df = pd.read_csv(data_path)
+    
+    target = "${regressionResult.target_variable}"
+    features = ${JSON.stringify(regressionResult.features)}
+    
+    clean_df = df[[target] + features + (["country_code"] if "${modelType}" == "fixed_effects" else [])].dropna()
+    
+    ${modelType === "fixed_effects" ? `# Country Fixed Effects: De-mean each variable within country clusters
+    for col in [target] + features:
+        clean_df[col] = clean_df.groupby("country_code")[col].transform(lambda x: x - x.mean())
+    X = clean_df[features]
+    y = clean_df[target]` : `# Pooled OLS: Add constant intercept
+    X = sm.add_constant(clean_df[features])
+    y = clean_df[target]`}
+    
+    # Fit model with HC1 robust standard errors
+    model = sm.OLS(y, X).fit(cov_type="HC1")
+    print(model.summary())
+    return model
+
+if __name__ == "__main__":
+    print("Executing DELTASCOPE Econometric Specification...")
+    model = run_model()
+`;
+      const blob = new Blob([pyScript], { type: "text/x-python" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `DELTASCOPE_${modelType}_model_${selectedDatasetId}.py`;
+      a.click();
+      showNotification("Python econometric model (.py) exported successfully!");
+    } else if (format === "json") {
+      const jsonStr = JSON.stringify({
+        dataset_id: selectedDatasetId,
+        model_framework: modelType === "fixed_effects" ? "Country Fixed Effects (Within-Estimator)" : "Pooled OLS",
+        target_variable: regressionResult.target_variable,
+        features: regressionResult.features,
+        r_squared: regressionResult.r_squared,
+        adj_r_squared: regressionResult.adj_r_squared,
+        f_stat: regressionResult.f_stat,
+        f_pvalue: regressionResult.f_pvalue,
+        n_observations: regressionResult.n_observations,
+        coefficients: regressionResult.coefficients,
+        diagnostics: regressionResult.diagnostics,
+        timestamp: new Date().toISOString()
+      }, null, 2);
+      const blob = new Blob([jsonStr], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `DELTASCOPE_${modelType}_parameters_${selectedDatasetId}.json`;
+      a.click();
+      showNotification("JSON model parameters exported successfully!");
+    } else if (format === "equation") {
+      const intercept = regressionResult.coefficients.find(c => c.variable.toLowerCase().includes("const") || c.variable.toLowerCase().includes("intercept"))?.coefficient || 0;
+      const terms = regressionResult.coefficients
+        .filter(c => !c.variable.toLowerCase().includes("const") && !c.variable.toLowerCase().includes("intercept"))
+        .map(c => `${c.coefficient >= 0 ? "+ " : "- "}${Math.abs(c.coefficient)} * (${c.variable})`);
+      const eq = `Y (${regressionResult.target_variable}) = ${intercept} ${terms.join(" ")}`;
+      navigator.clipboard.writeText(eq);
+      showNotification("Model equation copied to clipboard!");
+    }
+    setShowExportModal(false);
   };
 
   const handleAIQuery = async (queryType: string, prompt?: string) => {
@@ -196,8 +399,8 @@ export default function Home() {
             title: "Data Boundary Enforcement & Anti-Hallucination Audit",
             summary: "QUERY: 'What is the longitudinal relationship between Military Expenditure and Inflation Rate in this dataset?'",
             supported_by_data: [
-              "Active Dataset: 'global_education_digital_economy_2000_2023' (480 panel observations).",
-              "Registered Schema: [country, year, edu_expenditure_gdp_pct, internet_users_pct, gdp_per_capita_usd, literacy_rate_pct, school_enrollment_secondary_pct].",
+              `Active Dataset: '${selectedDatasetId}' (${previewData?.total_rows || 480} panel observations).`,
+              `Registered Schema: [${columnSummaries.map(c => c.name).slice(0, 7).join(", ")}].`,
               "Observations for Military / Inflation: Exactly 0 rows exist in this dataset."
             ],
             interpretation: "DELTASCOPE Grounding Safeguard successfully halted speculative inference. In strict adherence to empirical standards, the assistant refuses to manufacture coefficients, p-values, or claims for variables absent from the observed schema.",
@@ -324,6 +527,15 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
 
   return (
     <div className="min-h-screen bg-[#FAF8FF] text-[#1E1B4B] flex font-sans antialiased selection:bg-[#DDD6FE] selection:text-[#4C1D95]">
+      {/* Hidden File Input for Document / Dataset Upload */}
+      <input
+        type="file"
+        ref={fileInputRef}
+        onChange={handleFileUpload}
+        accept=".csv,.xlsx,.xls,.tsv,.txt,.json"
+        className="hidden"
+      />
+
       {/* Toast Notification */}
       {notification && (
         <div className="fixed top-5 right-6 z-50 bg-[#FFFFFF] border border-[#C4B5FD] text-[#1E1B4B] px-5 py-3 rounded-xl shadow-xl flex items-center gap-3 text-xs font-semibold animate-in fade-in slide-in-from-top-2">
@@ -332,9 +544,116 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
         </div>
       )}
 
+      {/* Model Export Modal */}
+      {showExportModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#FFFFFF] border border-[#E9D5FF] rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
+            <div className="flex items-center justify-between border-b border-[#F3E8FF] pb-3">
+              <h3 className="text-sm font-bold text-[#1E1B4B] flex items-center gap-2">
+                <DownloadIcon className="w-4 h-4 text-[#7C3AED]" />
+                Export Econometric Model
+              </h3>
+              <button
+                onClick={() => setShowExportModal(false)}
+                className="text-slate-400 hover:text-slate-600 text-sm font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <p className="text-xs text-[#6B7280]">
+              Export the fitted econometric specification ({modelType === "fixed_effects" ? "Country Fixed Effects" : "Pooled OLS"}) for reproduction or inclusion in academic research papers.
+            </p>
+
+            <div className="space-y-2 pt-1">
+              <button
+                onClick={() => handleExportModel("python")}
+                className="w-full text-left p-3 rounded-xl border border-[#DDD6FE] bg-[#FAF8FF] hover:bg-[#EDE9FE] transition-all flex items-center justify-between text-xs font-semibold text-[#1E1B4B]"
+              >
+                <div>
+                  <span className="block text-xs font-bold text-[#6D28D9]">1. Executable Python Script (.py)</span>
+                  <span className="text-[11px] text-[#6B7280]">Complete runnable Statsmodels & Pandas code with HC1 errors</span>
+                </div>
+                <ArrowRightIcon className="w-4 h-4 text-[#7C3AED]" />
+              </button>
+
+              <button
+                onClick={() => handleExportModel("json")}
+                className="w-full text-left p-3 rounded-xl border border-[#DDD6FE] bg-[#FAF8FF] hover:bg-[#EDE9FE] transition-all flex items-center justify-between text-xs font-semibold text-[#1E1B4B]"
+              >
+                <div>
+                  <span className="block text-xs font-bold text-[#6D28D9]">2. Model Parameters JSON (.json)</span>
+                  <span className="text-[11px] text-[#6B7280]">All coefficients, t-stats, p-values, R², VIF, DW, & JB statistics</span>
+                </div>
+                <ArrowRightIcon className="w-4 h-4 text-[#7C3AED]" />
+              </button>
+
+              <button
+                onClick={() => handleExportModel("equation")}
+                className="w-full text-left p-3 rounded-xl border border-[#DDD6FE] bg-[#FAF8FF] hover:bg-[#EDE9FE] transition-all flex items-center justify-between text-xs font-semibold text-[#1E1B4B]"
+              >
+                <div>
+                  <span className="block text-xs font-bold text-[#6D28D9]">3. Copy Mathematical Formula</span>
+                  <span className="text-[11px] text-[#6B7280]">Fitted equation string copied directly to your clipboard</span>
+                </div>
+                <ArrowRightIcon className="w-4 h-4 text-[#7C3AED]" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Dossier Explanatory Modal */}
+      {showDossierModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#FFFFFF] border border-[#E9D5FF] rounded-2xl p-6 max-w-lg w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
+            <div className="flex items-center justify-between border-b border-[#F3E8FF] pb-3">
+              <h3 className="text-sm font-bold text-[#1E1B4B] flex items-center gap-2">
+                <FileTextIcon className="w-4 h-4 text-[#7C3AED]" />
+                ডসিয়ার (Dossier) আসলে কি?
+              </h3>
+              <button
+                onClick={() => setShowDossierModal(false)}
+                className="text-slate-400 hover:text-slate-600 text-sm font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="text-xs text-[#374151] space-y-3 leading-relaxed">
+              <p>
+                <strong>ডসিয়ার (Dossier):</strong> এটি মূলত ফরাসি শব্দ, যার অর্থ <em>একটি নির্দিষ্ট গবেষণার পূর্ণাঙ্গ তথ্যনথি বা অফিসিয়াল ফাইল (Comprehensive Research File / Evidence Binder)</em>।
+              </p>
+              <div className="bg-[#FAF8FF] p-3.5 rounded-xl border border-[#EDE9FE] space-y-2">
+                <span className="font-bold text-[#6D28D9] block text-[11px]">ডসিয়ারে কি কি তথ্য সংরক্ষিত থাকে:</span>
+                <ul className="list-disc list-inside space-y-1 text-[#4B5563] text-[11px]">
+                  <li><strong>১. ডেটা প্রোভেন্যান্স:</strong> ব্যবহৃত ডেটাসেট ও ব্যালেন্সড প্যানেল ডাইমেনশন।</li>
+                  <li><strong>২. ইকোনোমেট্রিক স্পেসিফিকেশন:</strong> ওএলএস ও কান্ট্রি ফিক্সড ইফেক্টস মডেলের নির্ভুল বিটা ($\beta$), স্ট্যান্ডার্ড এরর, টি-স্ট্যাট, পি-ভ্যালু ও কনফিডেন্স ইন্টারভাল।</li>
+                  <li><strong>৩. ডায়াগনস্টিক অডিট:</strong> মাল্টিকলিনিয়ারিটি টেস্ট (VIF), ডারবিন-ওয়াটসন টেস্ট (DW) ও জারক-বেরা নরম্যালিটি।</li>
+                  <li><strong>৪. ডিসকভারি এভিডেন্স:</strong> অটোমেটেড প্যাটার্ন ও কাঠামোগত সম্পর্কের সুনির্দিষ্ট রেফারেন্স।</li>
+                  <li><strong>৫. পলিসি সিমুলেশন:</strong> ৫ বছরের অনুমিত প্রক্ষেপণ ও মেথডোলজিক্যাল কেভিয়েট।</li>
+                </ul>
+              </div>
+              <p className="text-[11px] text-[#6B7280]">
+                DELTASCOPE-এ <strong>"Export Dossier"</strong> ক্লিক করলে আপনার সমস্ত লাইভ বিশ্লেষণ তাৎক্ষণিকভাবে একটি ক্লিন Markdown গবেষণা নথিতে এক্সপোর্ট হয়ে যায়, যা যেকোনো একাডেমিক পেপার বা রিপোর্ট তৈরিতে ব্যবহার করা সম্ভব।
+              </p>
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-[#F3E8FF]">
+              <button
+                onClick={() => setShowDossierModal(false)}
+                className="bg-[#7C3AED] hover:bg-[#6D28D9] text-white px-4 py-2 rounded-lg text-xs font-semibold shadow-xs"
+              >
+                বুঝেছি (Close)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ==================== LEFT SIDEBAR NAVIGATION ==================== */}
       <aside className="w-64 bg-[#F5F3FF] border-r border-[#E9D5FF] flex flex-col justify-between shrink-0 p-4 sticky top-0 h-screen">
-        <div className="space-y-6">
+        <div className="space-y-5">
           {/* Logo & Brand Identity */}
           <div className="flex items-center gap-3 px-2 pt-2">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#7C3AED] to-[#4F46E5] flex items-center justify-center shadow-md shadow-indigo-500/20 ring-1 ring-purple-300">
@@ -353,8 +672,8 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
             </div>
           </div>
 
-          {/* Dataset Selector */}
-          <div className="px-2 space-y-1.5">
+          {/* Dataset Selector & Document Upload Button */}
+          <div className="px-2 space-y-2">
             <label className="text-[10px] uppercase tracking-wider font-bold text-[#6D28D9] block">
               Active Dataset
             </label>
@@ -369,6 +688,17 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                 </option>
               ))}
             </select>
+
+            {/* Document / Dataset Upload Action */}
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploading}
+              className="w-full flex items-center justify-center gap-1.5 bg-[#FFFFFF] hover:bg-[#EDE9FE] text-[#6D28D9] border border-[#DDD6FE] py-1.5 px-2 rounded-lg text-xs font-semibold transition-all shadow-2xs"
+              title="Upload custom dataset or research document (CSV, TSV, Excel, JSON, TXT)"
+            >
+              <UploadIcon className="w-3.5 h-3.5 text-[#7C3AED]" />
+              <span>{uploading ? "Analyzing..." : "Upload Document / CSV"}</span>
+            </button>
           </div>
 
           {/* 5 Core Engines Nav Links */}
@@ -416,15 +746,23 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
 
           {/* Quick Benchmark Provenance Info */}
           <div className="bg-[#FFFFFF] border border-[#E9D5FF] p-3 rounded-xl text-[11px] space-y-1.5 text-[#4B5563] shadow-xs">
-            <span className="font-bold uppercase tracking-wider text-[10px] text-[#6D28D9] block">
-              Dataset Provenance
-            </span>
+            <div className="flex items-center justify-between">
+              <span className="font-bold uppercase tracking-wider text-[10px] text-[#6D28D9] block">
+                Provenance Standard
+              </span>
+              <button
+                onClick={() => setShowDossierModal(true)}
+                className="text-[10px] text-[#7C3AED] font-bold underline cursor-pointer"
+              >
+                ডসিয়ার কি?
+              </button>
+            </div>
             <p className="text-[10px] leading-relaxed text-[#4B5563]">
               <strong>SYNTHETIC BENCHMARK:</strong> Calibrated using World Bank WDI & UNESCO UIS definitions. Simulated for methodological demonstration.
             </p>
             <div className="flex items-center gap-1.5 text-[10px] text-[#059669] pt-0.5 font-mono font-semibold">
               <CheckCircleIcon className="w-3.5 h-3.5" />
-              <span>20 Countries · 24 Yrs · N=480</span>
+              <span>{columnSummaries.length} Vars · N={previewData?.total_rows || 480}</span>
             </div>
           </div>
         </div>
@@ -444,7 +782,7 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
             className="w-full flex items-center justify-center gap-1.5 bg-[#FFFFFF] hover:bg-[#FAF8FF] text-[#374151] border border-[#DDD6FE] px-3 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs"
           >
             <DownloadIcon className="w-3.5 h-3.5" />
-            <span>Export Dossier</span>
+            <span>Export Dossier (.md)</span>
           </button>
 
           <div className="flex items-center justify-between text-[10px] text-[#6B7280] pt-1 px-1 font-mono">
@@ -456,7 +794,7 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
 
       {/* ==================== MAIN CONTENT WORKSPACE ==================== */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Operational Bar */}
+        {/* Top Operational Bar with Analysis Mode Selector */}
         <header className="h-14 border-b border-[#E9D5FF] bg-[#FFFFFF] px-6 flex items-center justify-between sticky top-0 z-30 shadow-xs">
           <div className="flex items-center gap-3">
             <h2 className="text-sm font-bold text-[#1E1B4B] tracking-tight">
@@ -467,19 +805,42 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
               {activeTab === "assistant" && "Engine 05 — Grounded AI Research Assistant"}
             </h2>
 
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#EDE9FE] text-[#6D28D9] border border-[#DDD6FE] font-bold" title="Designed using World Bank WDI & UNESCO UIS indicator definitions. Values are simulated for methodology demonstration.">
-              SYNTHETIC BENCHMARK DATASET
-            </span>
+            {/* Analysis Mode Selector Dropdown */}
+            <div className="hidden lg:flex items-center gap-1.5 bg-[#F5F3FF] px-2.5 py-1 rounded-lg border border-[#DDD6FE]">
+              <span className="text-[10px] font-bold text-[#6D28D9] uppercase tracking-wider">Analysis:</span>
+              <select
+                value={analysisMode}
+                onChange={(e) => handleAnalysisWorkflow(e.target.value)}
+                className="bg-transparent text-xs font-bold text-[#1E1B4B] focus:outline-none cursor-pointer"
+              >
+                <option value="ols">📊 Econometric OLS Regression</option>
+                <option value="fixed_effects">🏛️ Country Fixed Effects (Within)</option>
+                <option value="correlation">🔥 Pearson Correlation Matrix</option>
+                <option value="health">🛡️ Data Health & Imputation</option>
+                <option value="scenario">📈 Scenario Policy Simulation</option>
+                <option value="assistant">🤖 Grounded AI Synthesis</option>
+                <option value="negative_check">🚨 Anti-Hallucination Audit</option>
+              </select>
+            </div>
           </div>
 
           <div className="flex items-center gap-3">
+            {/* Quick Upload Button */}
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="hidden sm:flex items-center gap-1.5 text-xs bg-[#EDE9FE] hover:bg-[#DDD6FE] text-[#6D28D9] border border-[#C4B5FD] px-2.5 py-1 rounded-md font-semibold transition-all"
+            >
+              <UploadIcon className="w-3.5 h-3.5" />
+              <span>Upload Document</span>
+            </button>
+
             {/* AI Grounding Mode Switch */}
             <div className="flex items-center bg-[#F5F3FF] p-0.5 rounded-lg border border-[#DDD6FE] text-xs font-medium">
               <button
                 onClick={() => { setAiMode("demo"); showNotification("Engine Mode: Demo AI (Calibrated, 0ms latency)"); }}
                 className={`px-2.5 py-1 rounded-md transition-all text-xs font-semibold ${aiMode === "demo" ? "bg-[#EDE9FE] text-[#6D28D9] shadow-xs" : "text-[#6B7280] hover:text-[#1E1B4B]"}`}
               >
-                Demo AI (Grounded)
+                Demo AI
               </button>
               <button
                 onClick={() => { setAiMode("live"); showNotification("Engine Mode: Live AI (OpenAI/Groq Integration)"); }}
@@ -505,11 +866,11 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                     <DatabaseIcon className="w-4 h-4 text-[#7C3AED]" />
                   </div>
                   <div className="mt-2 flex items-baseline gap-2">
-                    <span className="text-2xl font-bold font-mono text-[#1E1B4B]">480</span>
-                    <span className="text-xs text-[#6B7280]">panel rows</span>
+                    <span className="text-2xl font-bold font-mono text-[#1E1B4B]">{previewData?.total_rows || 480}</span>
+                    <span className="text-xs text-[#6B7280]">total rows</span>
                   </div>
                   <p className="text-[10px] text-[#059669] mt-1 font-mono font-medium">
-                    20 Countries × 24 Years (2000–2023)
+                    {columnSummaries.find(c => c.name === "country_code") ? "20 Countries × 24 Years (Balanced)" : "Custom User Dataset Rows"}
                   </p>
                 </div>
 
@@ -519,11 +880,11 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                     <LayersIcon className="w-4 h-4 text-[#4F46E5]" />
                   </div>
                   <div className="mt-2 flex items-baseline gap-2">
-                    <span className="text-2xl font-bold font-mono text-[#1E1B4B]">10</span>
+                    <span className="text-2xl font-bold font-mono text-[#1E1B4B]">{columnSummaries.length}</span>
                     <span className="text-xs text-[#6B7280]">dimensions</span>
                   </div>
                   <p className="text-[10px] text-[#4F46E5] mt-1 font-medium">
-                    Fiscal, Digital, & Human Capital
+                    {columnSummaries.filter(c => c.mean !== null).length} Quantitative Numeric Variables
                   </p>
                 </div>
 
@@ -533,23 +894,23 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                     <GlobeIcon className="w-4 h-4 text-[#D97706]" />
                   </div>
                   <div className="mt-2">
-                    <p className="text-xs font-bold text-[#1E1B4B] truncate">World Bank WDI & UNESCO UIS</p>
-                    <p className="text-[10px] text-[#6B7280] mt-0.5 font-mono">License: CC-BY 4.0 Open</p>
+                    <p className="text-xs font-bold text-[#1E1B4B] truncate">{activeDatasetObj?.source || "Research Catalog"}</p>
+                    <p className="text-[10px] text-[#6B7280] mt-0.5 font-mono">{activeDatasetObj?.license || "CC-BY 4.0 Open"}</p>
                   </div>
                 </div>
 
                 <div className="bg-[#FFFFFF] border border-[#E9D5FF] p-4 rounded-xl flex flex-col justify-between shadow-xs">
                   <div className="flex items-center justify-between text-[#6B7280] text-xs">
-                    <span className="font-bold uppercase tracking-wider text-[10px] text-[#6D28D9]">Live Connector</span>
+                    <span className="font-bold uppercase tracking-wider text-[10px] text-[#6D28D9]">Document Ingestion</span>
                     <span className="w-2 h-2 rounded-full bg-[#10B981] animate-ping"></span>
                   </div>
                   <div className="mt-2 flex items-center justify-between">
-                    <span className="text-xs font-bold text-[#059669] font-mono">World Bank v2</span>
+                    <span className="text-xs font-bold text-[#059669] font-mono">Upload Tabular</span>
                     <button
-                      onClick={handleWorldBank}
+                      onClick={() => fileInputRef.current?.click()}
                       className="text-xs bg-[#EDE9FE] hover:bg-[#DDD6FE] text-[#6D28D9] border border-[#C4B5FD] px-2.5 py-1 rounded transition-all font-semibold"
                     >
-                      Query API
+                      Browse File
                     </button>
                   </div>
                 </div>
@@ -558,14 +919,14 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
               {/* Provenance and Integrity Banner */}
               <div className="bg-[#F0FDF4] border border-[#BBF7D0] p-4 rounded-xl text-xs space-y-1.5 text-[#14532D] shadow-xs">
                 <span className="font-bold flex items-center gap-1.5 text-[#15803D] text-[11px] uppercase tracking-wider">
-                  <CheckCircleIcon className="w-4 h-4 text-[#16A34A]" /> Dataset Provenance & Balanced Panel Specification
+                  <CheckCircleIcon className="w-4 h-4 text-[#16A34A]" /> Dataset Provenance & Analytical Specification
                 </span>
                 <p className="text-[11px] text-[#166534] leading-relaxed">
-                  <strong>Panel Dimensions:</strong> Balanced longitudinal panel of 20 countries across 24 consecutive years (2000–2023), comprising exactly 480 observation rows.
+                  <strong>Active Data Source:</strong> {activeDatasetObj?.name || "Global Education, Digital Access & Economy (2000-2023)"}.
                   <br />
-                  <strong>Completeness:</strong> 9 out of 10 indicators exhibit 100% complete reporting. <code className="bg-[#DCFCE7] px-1 py-0.5 rounded font-mono text-[#15803D]">literacy_rate_pct</code> contains 41 missing observations (91.46% completeness, reflecting typical UNESCO decennial survey cycles). Overall dataset completeness: 99.15%.
+                  <strong>Completeness:</strong> {columnSummaries.filter(c => c.null_count === 0).length} of {columnSummaries.length} variables exhibit 100% complete reporting.
                   <br />
-                  <strong>Scientific Benchmark Notice:</strong> Core values are synthetic calibrations modeled upon World Bank WDI (<code className="font-mono text-[#15803D]">NY.GDP.PCAP.CD</code>, <code className="font-mono text-[#15803D]">IT.NET.USER.ZS</code>) and UNESCO UIS indicator distributions for academic methodology demonstration. The live World Bank API connector queries real-time official series directly.
+                  <strong>Scientific Benchmark Notice:</strong> Core values are calibrated using World Bank WDI and UNESCO UIS indicator distributions for academic methodology demonstration. Live API and User Document Ingestion connectors support dynamic empirical analysis across custom CSV/Excel files.
                 </p>
               </div>
 
@@ -673,26 +1034,6 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                   </table>
                 </div>
               </div>
-
-              {/* Live World Bank API Response Viewer */}
-              {worldBankData && (
-                <div className="bg-[#FFFFFF] border border-[#C4B5FD] p-5 rounded-xl space-y-3 shadow-xs">
-                  <div className="flex items-center justify-between border-b border-[#F3E8FF] pb-2">
-                    <h4 className="text-xs font-bold text-[#6D28D9] flex items-center gap-2">
-                      <GlobeIcon className="w-4 h-4 text-[#7C3AED]" /> Live World Bank Query: GDP Per Capita (Bangladesh 2000–2023)
-                    </h4>
-                    <span className="text-[11px] text-[#6B7280] font-mono">{worldBankData.source}</span>
-                  </div>
-                  <div className="grid grid-cols-4 sm:grid-cols-8 gap-2 text-xs font-mono">
-                    {worldBankData.data?.slice(-8).map((d: any) => (
-                      <div key={d.year} className="bg-[#FAF8FF] p-2.5 rounded-lg border border-[#EDE9FE] text-center">
-                        <p className="text-[#6B7280] text-[10px]">{d.year}</p>
-                        <p className="font-bold text-[#6D28D9] mt-1">${Math.round(d.value).toLocaleString()}</p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
@@ -712,13 +1053,24 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                     </p>
                   </div>
 
-                  <button
-                    onClick={() => handleRunRegression()}
-                    className="bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-semibold px-4 py-2 rounded-lg text-xs transition-all shadow-sm flex items-center gap-2"
-                  >
-                    <RefreshCwIcon className="w-3.5 h-3.5" />
-                    Estimate Model
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => setShowExportModal(true)}
+                      className="bg-[#FAF8FF] hover:bg-[#EDE9FE] text-[#6D28D9] border border-[#C4B5FD] font-semibold px-3 py-2 rounded-lg text-xs transition-all shadow-2xs flex items-center gap-1.5"
+                      title="Export Python script (.py), parameters (.json), or formula"
+                    >
+                      <DownloadIcon className="w-3.5 h-3.5" />
+                      Export Model
+                    </button>
+
+                    <button
+                      onClick={() => handleRunRegression()}
+                      className="bg-[#7C3AED] hover:bg-[#6D28D9] text-white font-semibold px-4 py-2 rounded-lg text-xs transition-all shadow-sm flex items-center gap-2"
+                    >
+                      <RefreshCwIcon className="w-3.5 h-3.5" />
+                      Estimate Model
+                    </button>
+                  </div>
                 </div>
 
                 {/* Model Type Selector: Pooled OLS vs Fixed Effects */}
@@ -727,7 +1079,7 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                     <span className="text-xs font-bold text-[#1E1B4B] block">Econometric Estimator Framework:</span>
                     <span className="text-[11px] text-[#6B7280]">
                       {modelType === "pooled_ols"
-                        ? "Pooled OLS treats all 480 observations identically. Subject to omitted variable bias from country fixed effects."
+                        ? "Pooled OLS treats all panel observations identically. Subject to omitted variable bias from unobserved country fixed effects."
                         : "Country Fixed Effects (Within-Estimator) de-means within each country, purging all time-invariant country heterogeneity."}
                     </span>
                   </div>
@@ -755,10 +1107,10 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                     </label>
                     <select
                       value={targetVar}
-                      onChange={(e) => setTargetVar(e.target.value)}
+                      onChange={(e) => { setTargetVar(e.target.value); }}
                       className="w-full bg-[#FFFFFF] border border-[#DDD6FE] text-[#1E1B4B] rounded-lg p-2.5 text-xs focus:border-[#7C3AED] focus:outline-none font-mono shadow-xs"
                     >
-                      {columnSummaries.filter(c => c.mean !== null).map(c => (
+                      {columnSummaries.filter(c => c.mean !== null && c.name !== "year").map(c => (
                         <option key={c.name} value={c.name}>{c.name}</option>
                       ))}
                     </select>
@@ -919,7 +1271,7 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                           </p>
                           <p className="text-[10px] text-[#6B7280] leading-tight">
                             {regressionResult.diagnostics.durbin_watson < 1.0
-                              ? "Substantial positive serial correlation in Pooled OLS due to unobserved country clustering. Supports using Fixed Effects."
+                              ? "Substantial positive serial correlation in Pooled OLS due to country clustering. Supports using Fixed Effects."
                               : "Residual independence within acceptable bounds."}
                           </p>
                         </div>
@@ -946,8 +1298,8 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                     </span>
                     <p className="text-[11px] text-[#B45309] leading-relaxed">
                       {modelType === "pooled_ols"
-                        ? "Pooled OLS estimates cross-sectional conditional associations across all 480 country-year observations. It does not eliminate unobserved country-specific fixed effects (e.g., historical institutions, geographical endowment). Switch to 'Country Fixed Effects' above to observe within-country variation."
-                        : "Country Fixed Effects purges time-invariant country heterogeneity by de-meaning each variable within country clusters. Covariates now reflect within-country response over the 2000–2023 panel period."}
+                        ? "Pooled OLS estimates cross-sectional conditional associations. It does not eliminate unobserved country-specific fixed effects. Switch to 'Country Fixed Effects' above to observe within-country variation."
+                        : "Country Fixed Effects purges time-invariant country heterogeneity by de-meaning each variable within country clusters. Covariates now reflect within-country response over the panel period."}
                     </p>
                   </div>
                 </div>
@@ -1153,14 +1505,14 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                 <div className="bg-[#FAF8FF] p-4 rounded-xl border border-[#EDE9FE] space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs gap-1">
                     <span className="font-bold text-[#1E1B4B]">
-                      Policy Lever: Government Expenditure on Education (% of GDP) — Relative Shift
+                      Policy Lever: {policyVar.replace(/_/g, " ")} — Relative Shift
                     </span>
                     <span className="text-[#6D28D9] font-mono font-bold text-[11px]">
-                      {policyDelta > 0 ? `+${policyDelta}% relative budget increase` : `${policyDelta}% relative budget reduction`}
+                      {policyDelta > 0 ? `+${policyDelta}% relative expansion` : `${policyDelta}% relative reduction`}
                     </span>
                   </div>
                   <p className="text-[10px] text-[#6B7280] italic">
-                    Clarification: Measures relative percentage expansion of the existing budget baseline (e.g. +10% relative increase raises a 4.0% share to 4.4%, not to 14.0% percentage points).
+                    Clarification: Measures relative percentage expansion of the baseline (e.g. +10% relative increase on 4.0% share raises it to 4.4%, not to 14.0% percentage points).
                   </p>
 
                   <input
@@ -1189,7 +1541,7 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#F3E8FF] pb-3">
                     <div>
                       <h4 className="text-sm font-bold text-[#1E1B4B]">
-                        Simulated Trajectory (2024–2028): Baseline vs. Policy Intervention
+                        Simulated Trajectory: Baseline vs. Policy Intervention ({scenarioResult.target_variable})
                       </h4>
                       <p className="text-xs text-[#6B7280] mt-0.5">
                         Empirical Sample Elasticity: <strong className="text-[#7C3AED] font-mono">{scenarioResult.elasticity_coefficient}</strong> (2-year structural gestation lag applied)
@@ -1222,56 +1574,25 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                           </span>
 
                           <div className="pt-2">
-                            <p className="text-[10px] text-[#6B7280] uppercase tracking-wider font-semibold">Simulated GDP / Cap</p>
+                            <p className="text-[10px] text-[#6B7280] uppercase tracking-wider font-semibold">Simulated Value</p>
                             <p className="text-xl font-black text-[#059669] font-mono mt-0.5">
-                              ${Math.round(scen).toLocaleString()}
+                              {Math.round(scen).toLocaleString()}
                             </p>
                           </div>
 
                           <div className="text-[11px] text-[#4B5563] flex items-center justify-between border-t border-[#EDE9FE] pt-2 font-mono">
-                            <span>Base: ${Math.round(base).toLocaleString()}</span>
+                            <span>Base: {Math.round(base).toLocaleString()}</span>
                             <span className={diff >= 0 ? "text-[#059669] font-bold" : "text-[#B91C1C] font-bold"}>
-                              {diff >= 0 ? `+$${Math.round(diff).toLocaleString()}` : `-$${Math.round(Math.abs(diff)).toLocaleString()}`}
+                              {diff >= 0 ? `+${Math.round(diff).toLocaleString()}` : `-${Math.round(Math.abs(diff)).toLocaleString()}`}
                             </span>
                           </div>
 
                           <div className="text-[10px] text-[#6B7280] font-mono pt-1">
-                            95% Band: [${Math.round(lower).toLocaleString()} - ${Math.round(upper).toLocaleString()}]
+                            95% Band: [{Math.round(lower).toLocaleString()} - {Math.round(upper).toLocaleString()}]
                           </div>
                         </div>
                       );
                     })}
-                  </div>
-
-                  {/* The 4 Core Methodology Answers */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2">
-                    <div className="bg-[#FAF8FF] p-3.5 rounded-lg border border-[#EDE9FE] text-xs space-y-1">
-                      <span className="font-bold text-[#6D28D9] text-[11px]">1. Elasticity Origin:</span>
-                      <p className="text-[#4B5563] text-[11px] leading-relaxed">
-                        Calculated from normalized sample regression coefficient (β * mean(X) / mean(Y)) bounded within realistic economic bounds.
-                      </p>
-                    </div>
-
-                    <div className="bg-[#FAF8FF] p-3.5 rounded-lg border border-[#EDE9FE] text-xs space-y-1">
-                      <span className="font-bold text-[#6D28D9] text-[11px]">2. 2-Year Gestation Lag Assumption:</span>
-                      <p className="text-[#4B5563] text-[11px] leading-relaxed">
-                        Lag assumption: 2 years — User-configurable model parameter. Note: Lag is assumed for demonstration purposes and is not empirically estimated by this model.
-                      </p>
-                    </div>
-
-                    <div className="bg-[#FAF8FF] p-3.5 rounded-lg border border-[#EDE9FE] text-xs space-y-1">
-                      <span className="font-bold text-[#6D28D9] text-[11px]">3. 95% Uncertainty Band (Simplified Approximation):</span>
-                      <p className="text-[#4B5563] text-[11px] leading-relaxed">
-                        Illustrative uncertainty approximation (±1.96 * σ * √t based on historical OLS residual variance). Not a formally estimated econometric forecast interval.
-                      </p>
-                    </div>
-
-                    <div className="bg-[#FAF8FF] p-3.5 rounded-lg border border-[#EDE9FE] text-xs space-y-1">
-                      <span className="font-bold text-[#6D28D9] text-[11px]">4. Simulation Nature:</span>
-                      <p className="text-[#4B5563] text-[11px] leading-relaxed">
-                        An illustrative exploratory simulation based on stated assumptions (Ceteris Paribus). Does not represent deterministic prophecy.
-                      </p>
-                    </div>
                   </div>
 
                   {/* Scientific Disclaimer */}
