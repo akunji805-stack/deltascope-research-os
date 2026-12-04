@@ -18,7 +18,18 @@ Modern empirical research is fragmented. Researchers, economists, students, and 
 
 ---
 
-## 🔬 The 3 Core Computational Engines
+## 🎃 Kiroween 2026 — Category: Frankenstein
+
+DELTASCOPE is engineered in the spirit of **Frankenstein**: stitching together seemingly incompatible scientific and analytical engines into one unified, reproducible **Research & Data Intelligence OS**:
+* **DuckDB (C++ In-Memory OLAP)** + **Pandas** for instant panel querying, auditing, and CSV/Excel/JSON ingestion
+* **Python SciPy & Statsmodels** for deterministic Econometrics (**Pooled OLS**, **Country Fixed Effects**, **VIF**, **Durbin-Watson**, **Jarque-Bera**)
+* **World Bank Live API Connector** with calibrated benchmark fallback
+* **Scenario Lab** for lag-adjusted policy simulation with uncertainty bands
+* **Grounded AI Assistant** enforcing strict `[SUPPORTED BY DATA]` / `[INTERPRETATION]` / `[NOT AVAILABLE IN DATA]` boundaries
+
+---
+
+## 🔬 The Core Computational Engines
 
 ### 1. 🌌 ENGINE 01 — DATA UNIVERSE
 * **Global Curated Catalog:** Pre-loaded with longitudinal panel datasets (e.g., *World Bank & UNESCO: Global Education, Digital Connectivity & Economic Output, 2000–2023*).
@@ -112,20 +123,27 @@ npm run dev
 
 ---
 
-## ⏱️ The 3-Minute-30-Second Golden Demo Script (For Hackathon Judges)
+## ⏱️ The 2-Minute-45-Second Guided Demo Script (< 3 Minutes for Judges)
 
 | Timestamp | Phase | What to Demonstrate on Screen |
 |---|---|---|
-| **00:00 – 00:20** | **The Problem** | Show modern research fragmentation. Introduce DELTASCOPE: *Data → Research → Evidence → Discovery → Scenario*. |
-| **00:20 – 00:50** | **Data Universe** | Select curated dataset (*Global Education, Digital Access & Economy*). Highlight 480 panel records. Show column health and 1-click missing value imputation. |
-| **00:50 – 01:35** | **Statistical Lab** | Execute Multiple Regression ($Y =$ GDP, $X =$ Education + Internet). Point out instantaneous, deterministic $R^2$, $p$-values, and confidence intervals in the coefficient table. |
-| **01:35 – 02:10** | **AI Assistant** | Trigger grounded interpretation. Show how AI explains findings with strict distinction between correlation and causation. |
-| **02:10 – 02:45** | **Discovery Engine** | Open Discovery Cards. Showcase empirical association detection and the Methodological Data Gap card with explicit limitations. |
-| **02:45 – 03:20** | **Scenario Lab** | Move the slider to $+10\%$ Education Expenditure. Watch the 2024–2028 trajectory diverge from baseline with expanding uncertainty bands and visible assumptions. |
-| **03:20 – 03:30** | **Export & Wrap-up** | Click Export Research Summary. Emphasize reproducibility and open scientific discovery. |
+| **00:00 – 00:20** | **The Problem** | Show modern research fragmentation. Introduce DELTASCOPE: *Data → Econometrics → Evidence → Scenario → Grounded AI*. |
+| **00:20 – 00:45** | **Data Universe & Upload** | Show balanced panel (480 rows), completeness audit, 1-click imputation, and custom CSV/Excel Document Upload. |
+| **00:45 – 01:25** | **Statistical & Econometric Lab** | Run Pooled OLS ($Y =$ GDP, $X =$ Education + Internet), toggle **Country Fixed Effects**, inspect VIF/DW/JB diagnostics, and click **Export Model (.py / .json)**. |
+| **01:25 – 01:55** | **Discovery Engine** | Open Evidence Cards showing calculated statistics, confounders, limitations, and suggested research questions. |
+| **01:55 – 02:25** | **Scenario Lab & Grounded AI** | Adjust the policy slider ($+12\%$ Education Spend), show 5-year projections, then trigger **Negative Anti-Hallucination Audit** proving zero fabricated parameters. |
+| **02:25 – 02:45** | **Export Dossier & Wrap-up** | Click **Export Dossier (.md)** to download the full reproducible academic report. |
+
+---
+
+## 🚀 Cloud Deployment Ready
+
+* **Backend (Render / Railway / Docker):** Includes [`render.yaml`](render.yaml) and [`backend/Dockerfile`](backend/Dockerfile). Uses `$PORT` and `ENV=production` automatically.
+* **Frontend (Vercel / Netlify):** Reads `NEXT_PUBLIC_API_URL` (see [`frontend/.env.example`](frontend/.env.example)).
+* **Local Folder Launcher:** Open [`index.html`](index.html) or double-click [`start_deltascope.bat`](start_deltascope.bat) on Windows.
 
 ---
 
 ## 📜 Academic Integrity & License
-* **License:** MIT License
-* **Attribution:** Dataset calibrated from World Bank Open Data & UNESCO Institute for Statistics (CC-BY 4.0).
+* **License:** [MIT License](LICENSE)
+* **Attribution:** Synthetic benchmark dataset calibrated from World Bank WDI & UNESCO Institute for Statistics definitions (CC-BY 4.0).

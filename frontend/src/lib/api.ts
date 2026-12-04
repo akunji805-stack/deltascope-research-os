@@ -114,7 +114,7 @@ export interface ScenarioSimulationResult {
   scientific_disclaimer: string;
 }
 
-const API_BASE = "http://localhost:8000/api";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api";
 
 export async function uploadDatasetFile(file: File, datasetName?: string): Promise<any> {
   const formData = new FormData();

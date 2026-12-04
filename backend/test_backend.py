@@ -88,7 +88,31 @@ def test_full_pipeline():
     assert r_wb.status_code == 200
     print(f"[PASS] 10. World Bank Connector: Status '{r_wb.json()['status']}', Source: '{r_wb.json()['source']}'")
     
-    print("\n>>> ALL 10 DELTASCOPE BACKEND PIPELINE TESTS PASSED! <<<")
+    # 10. Country Fixed Effects Estimator & Diagnostics
+    r_fe = client.post("/api/stats/regression", json={
+        "dataset_id": ds_id,
+        "target_variable": "gdp_per_capita_usd",
+        "feature_variables": ["edu_expenditure_gdp_pct", "internet_users_pct"],
+        "model_type": "fixed_effects"
+    })
+    assert r_fe.status_code == 200, f"Fixed Effects failed: {r_fe.text}"
+    fe_data = r_fe.json()
+    assert fe_data.get("diagnostics") is not None
+    print(f"[PASS] 11. Fixed Effects & Diagnostics: Within R^2 = {fe_data['r_squared']}, VIF = {fe_data['diagnostics']['vif']}, DW = {fe_data['diagnostics']['durbin_watson']}")
+
+    # 11. CSV Upload Test (and cleanup)
+    import io
+    from app.data_engine.data_service import UPLOADS_DIR
+    csv_bytes = io.BytesIO(b"x,y\n1,2\n2,4\n3,6\n4,8\n5,10\n")
+    r_up = client.post("/api/datasets/upload", files={"file": ("pytest_temp_upload.csv", csv_bytes, "text/csv")})
+    assert r_up.status_code == 200, f"Upload failed: {r_up.text}"
+    assert r_up.json()["row_count"] == 5
+    temp_uploaded_csv = os.path.join(UPLOADS_DIR, "pytest_temp_upload.csv")
+    if os.path.exists(temp_uploaded_csv):
+        os.remove(temp_uploaded_csv)
+    print("[PASS] 12. Document Upload Pipeline: Uploaded 5 rows cleanly and verified schema.")
+
+    print("\n>>> ALL 12 DELTASCOPE BACKEND PIPELINE TESTS PASSED! <<<")
 
 if __name__ == "__main__":
     test_full_pipeline()

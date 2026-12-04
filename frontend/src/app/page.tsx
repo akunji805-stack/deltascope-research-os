@@ -774,7 +774,7 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
             className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-[#7C3AED] to-[#6366F1] hover:opacity-95 text-white font-bold px-3 py-2 rounded-lg text-xs transition-all shadow-sm"
           >
             <PlayIcon className="w-3.5 h-3.5 fill-white" />
-            <span>3m 30s Golden Tour</span>
+            <span>2m 45s Guided Tour</span>
           </button>
 
           <button
