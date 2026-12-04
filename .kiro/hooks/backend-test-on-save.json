@@ -1,0 +1,14 @@
+﻿{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "Run Backend Tests on Python Save",
+      "trigger": "PostFileSave",
+      "matcher": "backend/app/.*\\.py$",
+      "action": {
+        "type": "command",
+        "command": "$env:PYTHONPATH=\"backend\"; cd \"c:\\Devpost Kairo project\"; python backend/test_backend.py"
+      }
+    }
+  ]
+}

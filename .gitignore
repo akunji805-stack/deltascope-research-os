@@ -15,8 +15,10 @@ frontend/out/
 .env.test.local
 .env.production.local
 
-# Runtime user uploads
+# Runtime user uploads & test caches
 backend/data/user_uploads/
+.pytest_cache/
+.hypothesis/
 
 # Operating System Files
 .DS_Store
