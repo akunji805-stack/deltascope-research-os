@@ -32,6 +32,7 @@ import {
   queryAI,
   fetchWorldBankLive,
   uploadDatasetFile,
+  downloadDatasetFile,
   DatasetMeta,
   ColumnSummary,
   RegressionResult,
@@ -39,6 +40,18 @@ import {
   DiscoveryCard,
   ScenarioSimulationResult
 } from "../lib/api";
+
+const triggerTextDownload = (content: string, filename: string, mimeType: string) => {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+};
 
 const formatPValue = (p: number | string | null | undefined): string => {
   if (p === null || p === undefined) return "N/A";
@@ -75,7 +88,6 @@ export default function Home() {
   const [notification, setNotification] = useState<string | null>(null);
   const [analysisMode, setAnalysisMode] = useState<string>("ols");
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
-  const [showDossierModal, setShowDossierModal] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -227,6 +239,15 @@ export default function Home() {
     }
   };
 
+  const handleDownloadDataset = async (format: "csv" | "xlsx" | "json") => {
+    try {
+      await downloadDatasetFile(selectedDatasetId, format);
+      showNotification(`Dataset saved as '${selectedDatasetId}_processed.${format}'!`);
+    } catch (err: any) {
+      showNotification(`Export notice: ${err.message}`);
+    }
+  };
+
   const handleClean = async (action: string) => {
     setLoading(true);
     try {
@@ -302,16 +323,80 @@ export default function Home() {
     }
   };
 
-  const handleExportModel = (format: "json" | "python" | "equation") => {
+  const handleExportModel = (format: "csv" | "latex" | "python" | "r" | "json" | "equation") => {
     if (!regressionResult) {
       showNotification("No estimated model parameters available to export.");
       return;
     }
 
-    if (format === "python") {
+    const frameworkLabel = modelType === "fixed_effects" ? "Country Fixed Effects (Within-Estimator)" : "Pooled Ordinary Least Squares (Pooled OLS)";
+    const diag = regressionResult.diagnostics;
+
+    if (format === "csv") {
+      const rows = [
+        ["DELTASCOPE Econometric Parameter Estimates"],
+        ["Dataset", selectedDatasetId],
+        ["Estimator", frameworkLabel],
+        ["Target Variable (Y)", regressionResult.target_variable],
+        ["Observations (N)", String(regressionResult.n_observations)],
+        ["R-Squared", String(regressionResult.r_squared)],
+        ["Adjusted R-Squared", String(regressionResult.adj_r_squared)],
+        ["F-Statistic", String(regressionResult.f_stat), "F p-value", String(regressionResult.f_pvalue)],
+        ["Durbin-Watson", String(diag?.durbin_watson ?? "N/A"), "Jarque-Bera Stat", String(diag?.jarque_bera_stat ?? "N/A")],
+        [],
+        ["Variable", "Unit", "Coefficient", "Std_Error", "t_stat", "p_value", "CI_95_Lower", "CI_95_Upper", "VIF", "Significance"]
+      ];
+      regressionResult.coefficients.forEach(c => {
+        const sig = c.p_value < 0.001 ? "***" : c.p_value < 0.05 ? "*" : "NS";
+        const vifVal = diag?.vif?.[c.variable] !== undefined ? String(diag.vif[c.variable]) : "-";
+        rows.push([
+          c.variable,
+          getVariableUnit(c.variable),
+          String(c.coefficient),
+          String(c.std_err),
+          String(c.t_stat),
+          String(c.p_value),
+          String(c.conf_lower),
+          String(c.conf_upper),
+          vifVal,
+          sig
+        ]);
+      });
+      const csvContent = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+      triggerTextDownload(csvContent, `DELTASCOPE_${modelType}_table_${selectedDatasetId}.csv`, "text/csv;charset=utf-8");
+      showNotification("Academic CSV regression table exported successfully!");
+    } else if (format === "latex") {
+      const esc = (s: string) => s.replace(/_/g, "\\_");
+      const texRows = regressionResult.coefficients.map(c => {
+        const stars = c.p_value < 0.001 ? "$^{***}$" : c.p_value < 0.01 ? "$^{**}$" : c.p_value < 0.05 ? "$^{*}$" : "";
+        return `    ${esc(c.variable)} & ${c.coefficient.toFixed(4)}${stars} & (${c.std_err.toFixed(4)}) & ${c.t_stat.toFixed(3)} & [${c.conf_lower.toFixed(3)}, ${c.conf_upper.toFixed(3)}] \\\\`;
+      }).join("\n");
+      const tex = `% DELTASCOPE Academic Regression Table — Ready for Overleaf / LaTeX
+\\begin{table}[htbp]
+  \\centering
+  \\caption{${frameworkLabel}: Dependent Variable \\texttt{${esc(regressionResult.target_variable)}}}
+  \\label{tab:deltascope_${modelType}}
+  \\begin{tabular}{lcccc}
+    \\hline
+    Variable & Estimate ($\\beta$) & Robust SE (HC1) & $t$-stat & 95\\% Conf. Interval \\\\
+    \\hline
+${texRows}
+    \\hline
+    Observations ($N$) & \\multicolumn{4}{c}{${regressionResult.n_observations}} \\\\
+    $R^2$ / Adjusted $R^2$ & \\multicolumn{4}{c}{${regressionResult.r_squared} / ${regressionResult.adj_r_squared}} \\\\
+    $F$-Statistic / Durbin--Watson & \\multicolumn{4}{c}{${regressionResult.f_stat} (${formatPValue(regressionResult.f_pvalue)}) / DW = ${diag?.durbin_watson ?? "N/A"}} \\\\
+    \\hline
+  \\end{tabular}
+  \\\\[4pt]
+  \\footnotesize{\\textit{Notes:} HC1 heteroskedasticity-robust standard errors in parentheses. $^{***} p<0.001$, $^{**} p<0.01$, $^{*} p<0.05$.}
+\\end{table}
+`;
+      triggerTextDownload(tex, `DELTASCOPE_${modelType}_table_${selectedDatasetId}.tex`, "application/x-tex");
+      showNotification("LaTeX academic table (.tex) exported successfully!");
+    } else if (format === "python") {
       const pyScript = `# ==============================================================================
 # DELTASCOPE Reproducible Econometric Model Specification
-# Model Type: ${modelType === "fixed_effects" ? "Country Fixed Effects (Within-Estimator)" : "Pooled Ordinary Least Squares (Pooled OLS)"}
+# Model Type: ${frameworkLabel}
 # Dataset: ${selectedDatasetId}
 # Target Variable (Y): ${regressionResult.target_variable}
 # Features (X): ${regressionResult.features.join(", ")}
@@ -320,17 +405,16 @@ export default function Home() {
 # ==============================================================================
 
 import pandas as pd
-import numpy as np
 import statsmodels.api as sm
 
-def run_model(data_path="${selectedDatasetId}.csv"):
+def run_model(data_path="${selectedDatasetId}_processed.csv"):
     df = pd.read_csv(data_path)
-    
+
     target = "${regressionResult.target_variable}"
     features = ${JSON.stringify(regressionResult.features)}
-    
+
     clean_df = df[[target] + features + (["country_code"] if "${modelType}" == "fixed_effects" else [])].dropna()
-    
+
     ${modelType === "fixed_effects" ? `# Country Fixed Effects: De-mean each variable within country clusters
     for col in [target] + features:
         clean_df[col] = clean_df.groupby("country_code")[col].transform(lambda x: x - x.mean())
@@ -338,7 +422,7 @@ def run_model(data_path="${selectedDatasetId}.csv"):
     y = clean_df[target]` : `# Pooled OLS: Add constant intercept
     X = sm.add_constant(clean_df[features])
     y = clean_df[target]`}
-    
+
     # Fit model with HC1 robust standard errors
     model = sm.OLS(y, X).fit(cov_type="HC1")
     print(model.summary())
@@ -346,19 +430,41 @@ def run_model(data_path="${selectedDatasetId}.csv"):
 
 if __name__ == "__main__":
     print("Executing DELTASCOPE Econometric Specification...")
-    model = run_model()
+    run_model()
 `;
-      const blob = new Blob([pyScript], { type: "text/x-python" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `DELTASCOPE_${modelType}_model_${selectedDatasetId}.py`;
-      a.click();
-      showNotification("Python econometric model (.py) exported successfully!");
+      triggerTextDownload(pyScript, `DELTASCOPE_${modelType}_model_${selectedDatasetId}.py`, "text/x-python");
+      showNotification("Python econometric script (.py) exported successfully!");
+    } else if (format === "r") {
+      const rhs = regressionResult.features.join(" + ");
+      const rScript = `# ==============================================================================
+# DELTASCOPE Reproducible Econometric Specification (R Script)
+# Model Type: ${frameworkLabel}
+# Dataset: ${selectedDatasetId}
+# R-Squared: ${regressionResult.r_squared} | N: ${regressionResult.n_observations}
+# Generated: ${new Date().toISOString()}
+# ==============================================================================
+
+# Install packages if needed: install.packages(c("readr", "sandwich", "lmtest", "fixest"))
+library(readr)
+library(sandwich)
+library(lmtest)
+
+df <- read_csv("${selectedDatasetId}_processed.csv")
+
+${modelType === "fixed_effects" ? `# Country Fixed Effects (Within-Estimator) with HC1 robust SE
+library(fixest)
+model <- feols(${regressionResult.target_variable} ~ ${rhs} | country_code, data = df, vcov = "HC1")
+summary(model)` : `# Pooled OLS with HC1 heteroskedasticity-robust standard errors
+model <- lm(${regressionResult.target_variable} ~ ${rhs}, data = df)
+coeftest(model, vcov = vcovHC(model, type = "HC1"))
+summary(model)$r.squared`}
+`;
+      triggerTextDownload(rScript, `DELTASCOPE_${modelType}_model_${selectedDatasetId}.R`, "text/plain;charset=utf-8");
+      showNotification("Reproducible R econometric script (.R) exported successfully!");
     } else if (format === "json") {
       const jsonStr = JSON.stringify({
         dataset_id: selectedDatasetId,
-        model_framework: modelType === "fixed_effects" ? "Country Fixed Effects (Within-Estimator)" : "Pooled OLS",
+        model_framework: frameworkLabel,
         target_variable: regressionResult.target_variable,
         features: regressionResult.features,
         r_squared: regressionResult.r_squared,
@@ -370,12 +476,7 @@ if __name__ == "__main__":
         diagnostics: regressionResult.diagnostics,
         timestamp: new Date().toISOString()
       }, null, 2);
-      const blob = new Blob([jsonStr], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `DELTASCOPE_${modelType}_parameters_${selectedDatasetId}.json`;
-      a.click();
+      triggerTextDownload(jsonStr, `DELTASCOPE_${modelType}_parameters_${selectedDatasetId}.json`, "application/json");
       showNotification("JSON model parameters exported successfully!");
     } else if (format === "equation") {
       const intercept = regressionResult.coefficients.find(c => c.variable.toLowerCase().includes("const") || c.variable.toLowerCase().includes("intercept"))?.coefficient || 0;
@@ -514,12 +615,7 @@ ${discoveryCards.map(d => `### [${d.category.toUpperCase()}] ${d.title}
 ==================================================
 DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
 
-    const blob = new Blob([reportText], { type: "text/markdown" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `DELTASCOPE_Research_Dossier_${selectedDatasetId}.md`;
-    a.click();
+    triggerTextDownload(reportText, `DELTASCOPE_Research_Dossier_${selectedDatasetId}.md`, "text/markdown");
     showNotification("Research Dossier exported successfully.");
   };
 
@@ -547,11 +643,11 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
       {/* Model Export Modal */}
       {showExportModal && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#FFFFFF] border border-[#E9D5FF] rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
+          <div className="bg-[#FFFFFF] border border-[#E9D5FF] rounded-2xl p-6 max-w-lg w-full max-h-[85vh] overflow-y-auto shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
             <div className="flex items-center justify-between border-b border-[#F3E8FF] pb-3">
               <h3 className="text-sm font-bold text-[#1E1B4B] flex items-center gap-2">
                 <DownloadIcon className="w-4 h-4 text-[#7C3AED]" />
-                Export Econometric Model
+                Export Fitted Research Model
               </h3>
               <button
                 onClick={() => setShowExportModal(false)}
@@ -562,17 +658,50 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
             </div>
 
             <p className="text-xs text-[#6B7280]">
-              Export the fitted econometric specification ({modelType === "fixed_effects" ? "Country Fixed Effects" : "Pooled OLS"}) for reproduction or inclusion in academic research papers.
+              Download the fitted econometric model ({modelType === "fixed_effects" ? "Country Fixed Effects" : "Pooled OLS"}) in publication or reproducible script formats:
             </p>
 
             <div className="space-y-2 pt-1">
+              <button
+                onClick={() => handleExportModel("csv")}
+                className="w-full text-left p-3 rounded-xl border border-[#DDD6FE] bg-[#FAF8FF] hover:bg-[#EDE9FE] transition-all flex items-center justify-between text-xs font-semibold text-[#1E1B4B]"
+              >
+                <div>
+                  <span className="block text-xs font-bold text-[#6D28D9]">1. Academic Summary Table (.csv)</span>
+                  <span className="text-[11px] text-[#6B7280]">Opens directly in Excel, Stata &amp; SPSS (Coefficients, SE, CI, VIF, DW)</span>
+                </div>
+                <ArrowRightIcon className="w-4 h-4 text-[#7C3AED]" />
+              </button>
+
+              <button
+                onClick={() => handleExportModel("latex")}
+                className="w-full text-left p-3 rounded-xl border border-[#DDD6FE] bg-[#FAF8FF] hover:bg-[#EDE9FE] transition-all flex items-center justify-between text-xs font-semibold text-[#1E1B4B]"
+              >
+                <div>
+                  <span className="block text-xs font-bold text-[#6D28D9]">2. LaTeX Paper Table (.tex)</span>
+                  <span className="text-[11px] text-[#6B7280]">Publication-ready Overleaf / Journal regression table with significance stars</span>
+                </div>
+                <ArrowRightIcon className="w-4 h-4 text-[#7C3AED]" />
+              </button>
+
               <button
                 onClick={() => handleExportModel("python")}
                 className="w-full text-left p-3 rounded-xl border border-[#DDD6FE] bg-[#FAF8FF] hover:bg-[#EDE9FE] transition-all flex items-center justify-between text-xs font-semibold text-[#1E1B4B]"
               >
                 <div>
-                  <span className="block text-xs font-bold text-[#6D28D9]">1. Executable Python Script (.py)</span>
-                  <span className="text-[11px] text-[#6B7280]">Complete runnable Statsmodels & Pandas code with HC1 errors</span>
+                  <span className="block text-xs font-bold text-[#6D28D9]">3. Reproducible Python Script (.py)</span>
+                  <span className="text-[11px] text-[#6B7280]">Runnable Statsmodels &amp; Pandas code with HC1 robust standard errors</span>
+                </div>
+                <ArrowRightIcon className="w-4 h-4 text-[#7C3AED]" />
+              </button>
+
+              <button
+                onClick={() => handleExportModel("r")}
+                className="w-full text-left p-3 rounded-xl border border-[#DDD6FE] bg-[#FAF8FF] hover:bg-[#EDE9FE] transition-all flex items-center justify-between text-xs font-semibold text-[#1E1B4B]"
+              >
+                <div>
+                  <span className="block text-xs font-bold text-[#6D28D9]">4. Reproducible R Script (.R)</span>
+                  <span className="text-[11px] text-[#6B7280]">Runnable R script using lm / fixest::feols and sandwich HC1 covariance</span>
                 </div>
                 <ArrowRightIcon className="w-4 h-4 text-[#7C3AED]" />
               </button>
@@ -582,8 +711,8 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                 className="w-full text-left p-3 rounded-xl border border-[#DDD6FE] bg-[#FAF8FF] hover:bg-[#EDE9FE] transition-all flex items-center justify-between text-xs font-semibold text-[#1E1B4B]"
               >
                 <div>
-                  <span className="block text-xs font-bold text-[#6D28D9]">2. Model Parameters JSON (.json)</span>
-                  <span className="text-[11px] text-[#6B7280]">All coefficients, t-stats, p-values, R², VIF, DW, & JB statistics</span>
+                  <span className="block text-xs font-bold text-[#6D28D9]">5. Full Model Parameters (.json)</span>
+                  <span className="text-[11px] text-[#6B7280]">Structured machine-readable coefficients, R², VIF, DW &amp; JB metrics</span>
                 </div>
                 <ArrowRightIcon className="w-4 h-4 text-[#7C3AED]" />
               </button>
@@ -593,58 +722,10 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                 className="w-full text-left p-3 rounded-xl border border-[#DDD6FE] bg-[#FAF8FF] hover:bg-[#EDE9FE] transition-all flex items-center justify-between text-xs font-semibold text-[#1E1B4B]"
               >
                 <div>
-                  <span className="block text-xs font-bold text-[#6D28D9]">3. Copy Mathematical Formula</span>
-                  <span className="text-[11px] text-[#6B7280]">Fitted equation string copied directly to your clipboard</span>
+                  <span className="block text-xs font-bold text-[#6D28D9]">6. Copy Mathematical Equation</span>
+                  <span className="text-[11px] text-[#6B7280]">Copy fitted regression formula directly to your clipboard</span>
                 </div>
                 <ArrowRightIcon className="w-4 h-4 text-[#7C3AED]" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Dossier Explanatory Modal */}
-      {showDossierModal && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-[#FFFFFF] border border-[#E9D5FF] rounded-2xl p-6 max-w-lg w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between border-b border-[#F3E8FF] pb-3">
-              <h3 className="text-sm font-bold text-[#1E1B4B] flex items-center gap-2">
-                <FileTextIcon className="w-4 h-4 text-[#7C3AED]" />
-                ডসিয়ার (Dossier) আসলে কি?
-              </h3>
-              <button
-                onClick={() => setShowDossierModal(false)}
-                className="text-slate-400 hover:text-slate-600 text-sm font-bold"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="text-xs text-[#374151] space-y-3 leading-relaxed">
-              <p>
-                <strong>ডসিয়ার (Dossier):</strong> এটি মূলত ফরাসি শব্দ, যার অর্থ <em>একটি নির্দিষ্ট গবেষণার পূর্ণাঙ্গ তথ্যনথি বা অফিসিয়াল ফাইল (Comprehensive Research File / Evidence Binder)</em>।
-              </p>
-              <div className="bg-[#FAF8FF] p-3.5 rounded-xl border border-[#EDE9FE] space-y-2">
-                <span className="font-bold text-[#6D28D9] block text-[11px]">ডসিয়ারে কি কি তথ্য সংরক্ষিত থাকে:</span>
-                <ul className="list-disc list-inside space-y-1 text-[#4B5563] text-[11px]">
-                  <li><strong>১. ডেটা প্রোভেন্যান্স:</strong> ব্যবহৃত ডেটাসেট ও ব্যালেন্সড প্যানেল ডাইমেনশন।</li>
-                  <li><strong>২. ইকোনোমেট্রিক স্পেসিফিকেশন:</strong> ওএলএস ও কান্ট্রি ফিক্সড ইফেক্টস মডেলের নির্ভুল বিটা ($\beta$), স্ট্যান্ডার্ড এরর, টি-স্ট্যাট, পি-ভ্যালু ও কনফিডেন্স ইন্টারভাল।</li>
-                  <li><strong>৩. ডায়াগনস্টিক অডিট:</strong> মাল্টিকলিনিয়ারিটি টেস্ট (VIF), ডারবিন-ওয়াটসন টেস্ট (DW) ও জারক-বেরা নরম্যালিটি।</li>
-                  <li><strong>৪. ডিসকভারি এভিডেন্স:</strong> অটোমেটেড প্যাটার্ন ও কাঠামোগত সম্পর্কের সুনির্দিষ্ট রেফারেন্স।</li>
-                  <li><strong>৫. পলিসি সিমুলেশন:</strong> ৫ বছরের অনুমিত প্রক্ষেপণ ও মেথডোলজিক্যাল কেভিয়েট।</li>
-                </ul>
-              </div>
-              <p className="text-[11px] text-[#6B7280]">
-                DELTASCOPE-এ <strong>"Export Dossier"</strong> ক্লিক করলে আপনার সমস্ত লাইভ বিশ্লেষণ তাৎক্ষণিকভাবে একটি ক্লিন Markdown গবেষণা নথিতে এক্সপোর্ট হয়ে যায়, যা যেকোনো একাডেমিক পেপার বা রিপোর্ট তৈরিতে ব্যবহার করা সম্ভব।
-              </p>
-            </div>
-
-            <div className="flex justify-end pt-2 border-t border-[#F3E8FF]">
-              <button
-                onClick={() => setShowDossierModal(false)}
-                className="bg-[#7C3AED] hover:bg-[#6D28D9] text-white px-4 py-2 rounded-lg text-xs font-semibold shadow-xs"
-              >
-                বুঝেছি (Close)
               </button>
             </div>
           </div>
@@ -746,17 +827,9 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
 
           {/* Quick Benchmark Provenance Info */}
           <div className="bg-[#FFFFFF] border border-[#E9D5FF] p-3 rounded-xl text-[11px] space-y-1.5 text-[#4B5563] shadow-xs">
-            <div className="flex items-center justify-between">
-              <span className="font-bold uppercase tracking-wider text-[10px] text-[#6D28D9] block">
-                Provenance Standard
-              </span>
-              <button
-                onClick={() => setShowDossierModal(true)}
-                className="text-[10px] text-[#7C3AED] font-bold underline cursor-pointer"
-              >
-                ডসিয়ার কি?
-              </button>
-            </div>
+            <span className="font-bold uppercase tracking-wider text-[10px] text-[#6D28D9] block">
+              Provenance Standard
+            </span>
             <p className="text-[10px] leading-relaxed text-[#4B5563]">
               <strong>SYNTHETIC BENCHMARK:</strong> Calibrated using World Bank WDI & UNESCO UIS definitions. Simulated for methodological demonstration.
             </p>
@@ -997,14 +1070,40 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
 
               {/* In-Memory Analytical Data Table (DuckDB Engine) */}
               <div className="bg-[#FFFFFF] border border-[#E9D5FF] rounded-xl overflow-hidden shadow-xs">
-                <div className="px-5 py-3 border-b border-[#F3E8FF] flex items-center justify-between bg-[#FDFCFF]">
+                <div className="px-5 py-3 border-b border-[#F3E8FF] flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-[#FDFCFF]">
                   <div className="flex items-center gap-2">
                     <DatabaseIcon className="w-4 h-4 text-[#7C3AED]" />
                     <span className="text-xs font-bold text-[#1E1B4B] uppercase tracking-wider">
                       In-Memory DuckDB Query View
                     </span>
+                    <span className="text-[10px] text-[#6B7280] font-mono hidden md:inline">
+                      · Showing 25 of {previewData?.total_rows || 0} rows
+                    </span>
                   </div>
-                  <span className="text-[11px] text-[#6B7280] font-mono">Showing sample of 25 observations</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-bold text-[#6D28D9] uppercase tracking-wider mr-1">Save Dataset:</span>
+                    <button
+                      onClick={() => handleDownloadDataset("csv")}
+                      className="text-[11px] bg-[#EDE9FE] hover:bg-[#DDD6FE] text-[#6D28D9] border border-[#C4B5FD] px-2.5 py-1 rounded-md font-semibold transition-all"
+                      title="Download full cleaned/uploaded dataset as standard CSV"
+                    >
+                      CSV
+                    </button>
+                    <button
+                      onClick={() => handleDownloadDataset("xlsx")}
+                      className="text-[11px] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#059669] border border-[#A7F3D0] px-2.5 py-1 rounded-md font-semibold transition-all"
+                      title="Download full cleaned/uploaded dataset as Excel Workbook (.xlsx)"
+                    >
+                      Excel (.xlsx)
+                    </button>
+                    <button
+                      onClick={() => handleDownloadDataset("json")}
+                      className="text-[11px] bg-[#FAF8FF] hover:bg-[#EDE9FE] text-[#4B5563] border border-[#DDD6FE] px-2.5 py-1 rounded-md font-semibold transition-all"
+                      title="Download full dataset as structured JSON"
+                    >
+                      JSON
+                    </button>
+                  </div>
                 </div>
 
                 <div className="overflow-x-auto max-h-[380px]">
@@ -1107,7 +1206,20 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                     </label>
                     <select
                       value={targetVar}
-                      onChange={(e) => { setTargetVar(e.target.value); }}
+                      onChange={(e) => {
+                        const newTarget = e.target.value;
+                        setTargetVar(newTarget);
+                        const remaining = selectedFeatures.filter(f => f !== newTarget);
+                        if (remaining.length === 0) {
+                          const fallback = columnSummaries
+                            .filter(c => c.mean !== null && c.name !== newTarget && c.name !== "year")
+                            .map(c => c.name)
+                            .slice(0, 1);
+                          setSelectedFeatures(fallback);
+                        } else {
+                          setSelectedFeatures(remaining);
+                        }
+                      }}
                       className="w-full bg-[#FFFFFF] border border-[#DDD6FE] text-[#1E1B4B] rounded-lg p-2.5 text-xs focus:border-[#7C3AED] focus:outline-none font-mono shadow-xs"
                     >
                       {columnSummaries.filter(c => c.mean !== null && c.name !== "year").map(c => (

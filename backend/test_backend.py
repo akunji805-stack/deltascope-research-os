@@ -112,7 +112,15 @@ def test_full_pipeline():
         os.remove(temp_uploaded_csv)
     print("[PASS] 12. Document Upload Pipeline: Uploaded 5 rows cleanly and verified schema.")
 
-    print("\n>>> ALL 12 DELTASCOPE BACKEND PIPELINE TESTS PASSED! <<<")
+    # 12. Standard Dataset Export (CSV, Excel .xlsx, JSON)
+    for fmt, ctype in [("csv", "text/csv"), ("xlsx", "spreadsheetml"), ("json", "application/json")]:
+        r_exp = client.get(f"/api/datasets/{ds_id}/export?format={fmt}")
+        assert r_exp.status_code == 200, f"Export {fmt} failed: {r_exp.text}"
+        assert ctype in r_exp.headers.get("content-type", ""), f"Unexpected content-type for {fmt}"
+        assert len(r_exp.content) > 100
+    print("[PASS] 13. Standard Dataset Export: Verified CSV, Excel (.xlsx), and JSON downloads.")
+
+    print("\n>>> ALL 13 DELTASCOPE BACKEND PIPELINE TESTS PASSED! <<<")
 
 if __name__ == "__main__":
     test_full_pipeline()

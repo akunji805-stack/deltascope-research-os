@@ -1,7 +1,9 @@
+import io
 import os
 import shutil
 import pandas as pd
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Query
+from fastapi.responses import StreamingResponse, Response
 from typing import List, Dict, Any, Optional
 
 from app.schemas.models import (
@@ -112,6 +114,46 @@ async def upload_dataset(
         "column_count": len(df_loaded.columns),
         "columns": list(df_loaded.columns)
     }
+
+@router.get("/datasets/{dataset_id}/export")
+def export_dataset(
+    dataset_id: str,
+    format: str = Query("csv", description="Export format: csv, xlsx, or json")
+):
+    try:
+        df = data_service.load_dataframe(dataset_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+    fmt = format.lower().strip()
+    if fmt == "csv":
+        csv_bytes = df.to_csv(index=False).encode("utf-8")
+        return StreamingResponse(
+            io.BytesIO(csv_bytes),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{dataset_id}_processed.csv"'}
+        )
+    elif fmt == "xlsx":
+        buf = io.BytesIO()
+        with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+            df.to_excel(writer, index=False, sheet_name="DELTASCOPE_Data")
+        buf.seek(0)
+        return StreamingResponse(
+            buf,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{dataset_id}_processed.xlsx"'}
+        )
+    elif fmt == "json":
+        json_str = df.to_json(orient="records", indent=2)
+        return Response(
+            content=json_str,
+            media_type="application/json; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{dataset_id}_processed.json"'}
+        )
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported export format. Use csv, xlsx, or json.")
 
 @router.post("/stats/correlation", response_model=CorrelationResult)
 def calculate_correlation(req: CorrelationRequest):

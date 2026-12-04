@@ -132,6 +132,23 @@ export async function uploadDatasetFile(file: File, datasetName?: string): Promi
   return res.json();
 }
 
+export async function downloadDatasetFile(dataset_id: string, format: "csv" | "xlsx" | "json"): Promise<void> {
+  const res = await fetch(`${API_BASE}/datasets/${dataset_id}/export?format=${format}`);
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.detail || `Failed to export dataset as ${format.toUpperCase()}`);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${dataset_id}_processed.${format}`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 export async function fetchDatasets(): Promise<DatasetMeta[]> {
   const res = await fetch(`${API_BASE}/datasets`);
   if (!res.ok) throw new Error("Failed to fetch datasets");
