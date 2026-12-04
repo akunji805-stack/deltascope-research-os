@@ -34,26 +34,28 @@ class DataService:
         self.cached_dfs: Dict[str, pd.DataFrame] = {}
 
     def get_dataset_path(self, dataset_id: str) -> Optional[str]:
+        # Check writable uploads/override path first
+        upload_path = os.path.join(UPLOADS_DIR, f"{dataset_id}.csv")
+        if os.path.exists(upload_path):
+            return upload_path
+
         # Check in curated
         curated_path = os.path.join(CURATED_DIR, f"{dataset_id}.csv")
         if os.path.exists(curated_path):
             return curated_path
             
-        # Check in uploads
-        upload_path = os.path.join(UPLOADS_DIR, f"{dataset_id}.csv")
-        if os.path.exists(upload_path):
-            return upload_path
-            
         return None
 
     def list_datasets(self) -> List[DatasetMeta]:
         datasets = []
+        seen_ids = set()
         
         # Curated catalog
         if os.path.exists(CURATED_DIR):
             for fname in os.listdir(CURATED_DIR):
                 if fname.endswith(".csv"):
                     ds_id = fname[:-4]
+                    seen_ids.add(ds_id)
                     path = os.path.join(CURATED_DIR, fname)
                     df = self.load_dataframe(ds_id)
                     
@@ -82,6 +84,8 @@ class DataService:
             for fname in os.listdir(UPLOADS_DIR):
                 if fname.endswith(".csv"):
                     ds_id = fname[:-4]
+                    if ds_id in seen_ids:
+                        continue
                     df = self.load_dataframe(ds_id)
                     datasets.append(DatasetMeta(
                         id=ds_id,
@@ -188,10 +192,14 @@ class DataService:
         # Update in-memory cache
         self.cached_dfs[dataset_id] = df
         
-        # Save back to CSV
+        # Save back to CSV (fall back to writable UPLOADS_DIR on read-only serverless filesystems)
         path = self.get_dataset_path(dataset_id)
         if path:
-            df.to_csv(path, index=False)
+            try:
+                df.to_csv(path, index=False)
+            except OSError:
+                fallback_path = os.path.join(UPLOADS_DIR, f"{dataset_id}.csv")
+                df.to_csv(fallback_path, index=False)
             
         return {
             "dataset_id": dataset_id,
