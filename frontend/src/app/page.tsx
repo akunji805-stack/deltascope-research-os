@@ -33,6 +33,7 @@ import {
   fetchWorldBankLive,
   uploadDatasetFile,
   downloadDatasetFile,
+  fetchDatasetCsvText,
   DatasetMeta,
   ColumnSummary,
   RegressionResult,
@@ -40,6 +41,12 @@ import {
   DiscoveryCard,
   ScenarioSimulationResult
 } from "../lib/api";
+import {
+  saveDatasetToVault,
+  listSavedDatasetsFromVault,
+  getSavedDatasetFromVault,
+  deleteDatasetFromVault
+} from "../lib/datasetVault";
 
 const triggerTextDownload = (content: string, filename: string, mimeType: string) => {
   const blob = new Blob([content], { type: mimeType });
@@ -88,6 +95,7 @@ export default function Home() {
   const [notification, setNotification] = useState<string | null>(null);
   const [analysisMode, setAnalysisMode] = useState<string>("ols");
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
+  const [savedVaultIds, setSavedVaultIds] = useState<string[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -130,8 +138,38 @@ export default function Home() {
   const loadAll = async (targetDsId: string) => {
     setLoading(true);
     try {
-      const dss = await fetchDatasets();
-      setDatasets(dss);
+      let dss = await fetchDatasets();
+      const vaultEntries = await listSavedDatasetsFromVault();
+      setSavedVaultIds(vaultEntries.map(v => v.id));
+
+      // Re-hydrate selected dataset from browser IndexedDB Vault if serverless /tmp spun down
+      if (!dss.some(d => d.id === targetDsId)) {
+        const saved = await getSavedDatasetFromVault(targetDsId);
+        if (saved) {
+          const restoredFile = new File([saved.csvContent], `${saved.id}.csv`, { type: "text/csv" });
+          await uploadDatasetFile(restoredFile, saved.id);
+          dss = await fetchDatasets();
+        }
+      }
+
+      // Merge any other saved browser vault datasets into catalog dropdown
+      const merged = [...dss];
+      vaultEntries.forEach(v => {
+        if (!merged.some(d => d.id === v.id)) {
+          merged.push({
+            id: v.id,
+            name: `${v.name} (Saved)`,
+            description: "Saved persistently in your browser research library.",
+            source: "Browser Research Vault",
+            license: "Personal Research Dataset",
+            row_count: v.rowCount,
+            column_count: v.columnCount,
+            columns: [],
+            is_curated: false
+          });
+        }
+      });
+      setDatasets(merged);
 
       const prev = await fetchDatasetPreview(targetDsId, 25);
       setPreviewData(prev);
@@ -219,6 +257,44 @@ export default function Home() {
     }
   };
 
+  const persistDatasetSnapshot = async (datasetId: string, displayName?: string, rowCount?: number, colCount?: number) => {
+    try {
+      const csvText = await fetchDatasetCsvText(datasetId);
+      await saveDatasetToVault({
+        id: datasetId,
+        name: displayName || datasetId.replace(/_/g, " "),
+        csvContent: csvText,
+        rowCount: rowCount || previewData?.total_rows || 0,
+        columnCount: colCount || columnSummaries.length || 0,
+        savedAt: new Date().toISOString()
+      });
+      const updatedVault = await listSavedDatasetsFromVault();
+      setSavedVaultIds(updatedVault.map(v => v.id));
+    } catch {
+      // Non-fatal if IndexedDB is restricted in incognito
+    }
+  };
+
+  const handleSaveToVault = async () => {
+    setLoading(true);
+    try {
+      const activeName = activeDatasetObj?.name || selectedDatasetId;
+      await persistDatasetSnapshot(selectedDatasetId, activeName, previewData?.total_rows, columnSummaries.length);
+      showNotification(`Dataset '${selectedDatasetId}' saved persistently to your Browser Library!`);
+    } catch (err: any) {
+      showNotification(`Save notice: ${err.message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDeleteFromVault = async () => {
+    await deleteDatasetFromVault(selectedDatasetId);
+    const updatedVault = await listSavedDatasetsFromVault();
+    setSavedVaultIds(updatedVault.map(v => v.id));
+    showNotification(`Removed '${selectedDatasetId}' from your Browser Library.`);
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -226,7 +302,8 @@ export default function Home() {
     showNotification(`Uploading & parsing document '${file.name}'...`);
     try {
       const res = await uploadDatasetFile(file);
-      showNotification(`Document '${file.name}' (${res.row_count} rows, ${res.column_count} cols) uploaded successfully!`);
+      await persistDatasetSnapshot(res.dataset_id, res.name, res.row_count, res.column_count);
+      showNotification(`Document '${file.name}' (${res.row_count} rows) uploaded & saved to Browser Library!`);
 
       const updatedDatasets = await fetchDatasets();
       setDatasets(updatedDatasets);
@@ -252,6 +329,9 @@ export default function Home() {
     setLoading(true);
     try {
       const res = await cleanDataset(selectedDatasetId, action);
+      if (savedVaultIds.includes(selectedDatasetId)) {
+        await persistDatasetSnapshot(selectedDatasetId, activeDatasetObj?.name, res.resulting_rows, columnSummaries.length);
+      }
       showNotification(res.message);
       await loadAll(selectedDatasetId);
     } catch (err: any) {
@@ -323,7 +403,7 @@ export default function Home() {
     }
   };
 
-  const handleExportModel = (format: "csv" | "latex" | "python" | "r" | "json" | "equation") => {
+  const handleExportModel = (format: "html" | "csv" | "latex" | "python" | "r" | "json" | "equation") => {
     if (!regressionResult) {
       showNotification("No estimated model parameters available to export.");
       return;
@@ -332,7 +412,79 @@ export default function Home() {
     const frameworkLabel = modelType === "fixed_effects" ? "Country Fixed Effects (Within-Estimator)" : "Pooled Ordinary Least Squares (Pooled OLS)";
     const diag = regressionResult.diagnostics;
 
-    if (format === "csv") {
+    if (format === "html") {
+      const tableRows = regressionResult.coefficients.map(c => {
+        const sig = c.p_value < 0.001 ? "***" : c.p_value < 0.01 ? "**" : c.p_value < 0.05 ? "*" : "—";
+        const vifVal = diag?.vif?.[c.variable] !== undefined ? diag.vif[c.variable].toFixed(3) : "—";
+        return `<tr>
+          <td style="font-weight:600;">${c.variable}</td>
+          <td>${getVariableUnit(c.variable)}</td>
+          <td style="text-align:right;font-weight:700;">${c.coefficient.toFixed(4)}</td>
+          <td style="text-align:right;">(${c.std_err.toFixed(4)})</td>
+          <td style="text-align:right;">${c.t_stat.toFixed(4)}</td>
+          <td style="text-align:right;">${formatPValue(c.p_value)}</td>
+          <td style="text-align:center;">[${c.conf_lower.toFixed(3)}, ${c.conf_upper.toFixed(3)}]</td>
+          <td style="text-align:center;">${vifVal}</td>
+          <td style="text-align:center;font-weight:700;">${sig}</td>
+        </tr>`;
+      }).join("\n");
+
+      const htmlDoc = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>DELTASCOPE Publication Table — ${selectedDatasetId}</title>
+  <style>
+    body { font-family: "Georgia", "Times New Roman", serif; max-width: 900px; margin: 36px auto; padding: 0 24px; color: #111827; line-height: 1.5; }
+    .toolbar { font-family: -apple-system, sans-serif; background: #F5F3FF; border: 1px solid #DDD6FE; padding: 12px 16px; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
+    .btn { background: #7C3AED; color: #fff; border: none; padding: 8px 14px; border-radius: 7px; font-weight: 600; cursor: pointer; font-size: 13px; }
+    h1 { font-size: 19px; margin: 0 0 6px 0; }
+    .meta { font-size: 13px; color: #4B5563; margin-bottom: 18px; }
+    table { width: 100%; border-collapse: collapse; border-top: 2px solid #111827; border-bottom: 2px solid #111827; font-size: 13px; margin: 14px 0; }
+    th { border-bottom: 1px solid #111827; padding: 8px 10px; text-align: left; font-weight: 700; }
+    td { padding: 7px 10px; border-bottom: 1px solid #E5E7EB; }
+    .summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 16px 0; font-family: ui-monospace, monospace; font-size: 12px; background: #FAF8FF; padding: 12px; border: 1px solid #DDD6FE; }
+    .notes { font-size: 12px; color: #374151; font-style: italic; margin-top: 8px; }
+    @media print { .toolbar { display: none; } body { margin: 12px; } }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <span><strong>DELTASCOPE Publication Table</strong> — Ready for Word Copy-Paste or Print-to-PDF</span>
+    <button class="btn" onclick="window.print()">Print / Save as PDF</button>
+  </div>
+  <h1>Table 1: ${frameworkLabel} Estimates</h1>
+  <div class="meta"><strong>Dependent Variable (Y):</strong> ${regressionResult.target_variable} &nbsp;|&nbsp; <strong>Dataset:</strong> ${selectedDatasetId} &nbsp;|&nbsp; <strong>N:</strong> ${regressionResult.n_observations}</div>
+  <table>
+    <thead>
+      <tr>
+        <th>Variable</th>
+        <th>Unit</th>
+        <th style="text-align:right;">Coefficient (&beta;)</th>
+        <th style="text-align:right;">Robust SE (HC1)</th>
+        <th style="text-align:right;">t-stat</th>
+        <th style="text-align:right;">p-value</th>
+        <th style="text-align:center;">95% Conf. Interval</th>
+        <th style="text-align:center;">VIF</th>
+        <th style="text-align:center;">Sig.</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${tableRows}
+    </tbody>
+  </table>
+  <div class="summary">
+    <div><strong>R&sup2;:</strong> ${regressionResult.r_squared}</div>
+    <div><strong>Adjusted R&sup2;:</strong> ${regressionResult.adj_r_squared}</div>
+    <div><strong>F-Statistic:</strong> ${regressionResult.f_stat} (${formatPValue(regressionResult.f_pvalue)})</div>
+    <div><strong>Durbin-Watson:</strong> ${diag?.durbin_watson ?? "N/A"} | <strong>JB:</strong> ${diag?.jarque_bera_stat ?? "N/A"}</div>
+  </div>
+  <div class="notes">Notes: Heteroskedasticity-robust standard errors (HC1) in parentheses. *** p &lt; 0.001, ** p &lt; 0.01, * p &lt; 0.05. Generated deterministically via DELTASCOPE (SciPy / Statsmodels).</div>
+</body>
+</html>`;
+      triggerTextDownload(htmlDoc, `DELTASCOPE_${modelType}_report_${selectedDatasetId}.html`, "text/html;charset=utf-8");
+      showNotification("APA Publication Table (.html / Print-PDF) downloaded!");
+    } else if (format === "csv") {
       const rows = [
         ["DELTASCOPE Econometric Parameter Estimates"],
         ["Dataset", selectedDatasetId],
@@ -663,6 +815,17 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
 
             <div className="space-y-2 pt-1">
               <button
+                onClick={() => handleExportModel("html")}
+                className="w-full text-left p-3 rounded-xl border-2 border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] transition-all flex items-center justify-between text-xs font-semibold text-[#065F46]"
+              >
+                <div>
+                  <span className="block text-xs font-bold text-[#047857]">APA Publication Table &amp; PDF Report (.html)</span>
+                  <span className="text-[11px] text-[#065F46]">Journal-ready double-ruled table for Word, Google Docs &amp; Print-to-PDF</span>
+                </div>
+                <ArrowRightIcon className="w-4 h-4 text-[#059669]" />
+              </button>
+
+              <button
                 onClick={() => handleExportModel("csv")}
                 className="w-full text-left p-3 rounded-xl border border-[#DDD6FE] bg-[#FAF8FF] hover:bg-[#EDE9FE] transition-all flex items-center justify-between text-xs font-semibold text-[#1E1B4B]"
               >
@@ -780,6 +943,29 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
               <UploadIcon className="w-3.5 h-3.5 text-[#7C3AED]" />
               <span>{uploading ? "Analyzing..." : "Upload Document / CSV"}</span>
             </button>
+
+            <div className="flex items-center gap-1.5 mt-1.5">
+              <button
+                onClick={handleSaveToVault}
+                className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-all ${
+                  savedVaultIds.includes(selectedDatasetId)
+                    ? "bg-[#ECFDF5] text-[#059669] border-[#A7F3D0] hover:bg-[#D1FAE5]"
+                    : "bg-[#FAF8FF] text-[#6D28D9] border-[#DDD6FE] hover:bg-[#EDE9FE]"
+                }`}
+                title="Save a persistent copy of the active dataset in your browser library across reloads"
+              >
+                <span>{savedVaultIds.includes(selectedDatasetId) ? "Saved in Library ✓" : "Save Dataset to Library"}</span>
+              </button>
+              {savedVaultIds.includes(selectedDatasetId) && !datasets.find((d) => d.id === selectedDatasetId)?.is_curated && (
+                <button
+                  onClick={handleDeleteFromVault}
+                  className="py-1.5 px-2 rounded-lg text-[11px] font-semibold bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] transition-all"
+                  title="Remove saved copy from browser library"
+                >
+                  Remove
+                </button>
+              )}
+            </div>
           </div>
 
           {/* 5 Core Engines Nav Links */}
@@ -1080,8 +1266,28 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                       · Showing 25 of {previewData?.total_rows || 0} rows
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] font-bold text-[#6D28D9] uppercase tracking-wider mr-1">Save Dataset:</span>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      onClick={handleSaveToVault}
+                      className={`text-[11px] px-2.5 py-1 rounded-md font-semibold border transition-all ${
+                        savedVaultIds.includes(selectedDatasetId)
+                          ? "bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#059669] border-[#A7F3D0]"
+                          : "bg-[#6D28D9] hover:bg-[#5B21B6] text-white border-[#6D28D9]"
+                      }`}
+                      title="Save a persistent copy in your browser library across reloads and cold starts"
+                    >
+                      {savedVaultIds.includes(selectedDatasetId) ? "Saved in Library ✓" : "Save to Library"}
+                    </button>
+                    {savedVaultIds.includes(selectedDatasetId) && !datasets.find((d) => d.id === selectedDatasetId)?.is_curated && (
+                      <button
+                        onClick={handleDeleteFromVault}
+                        className="text-[11px] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#DC2626] border border-[#FECACA] px-2 py-1 rounded-md font-semibold transition-all"
+                        title="Remove saved dataset from browser library"
+                      >
+                        Remove Saved
+                      </button>
+                    )}
+                    <span className="text-[10px] font-bold text-[#6D28D9] uppercase tracking-wider ml-1 mr-0.5">Download:</span>
                     <button
                       onClick={() => handleDownloadDataset("csv")}
                       className="text-[11px] bg-[#EDE9FE] hover:bg-[#DDD6FE] text-[#6D28D9] border border-[#C4B5FD] px-2.5 py-1 rounded-md font-semibold transition-all"
