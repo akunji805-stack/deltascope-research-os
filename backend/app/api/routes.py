@@ -1,5 +1,6 @@
 import os
 import shutil
+import pandas as pd
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Query
 from typing import List, Dict, Any, Optional
 
@@ -61,18 +62,19 @@ async def upload_dataset(
     dataset_name: Optional[str] = Form(None),
     source_link: Optional[str] = Form(None)
 ):
-    ext = os.path.splitext(file.filename)[1].lower()
+    orig_filename = os.path.basename(file.filename or "dataset.csv")
+    ext = os.path.splitext(orig_filename)[1].lower()
     if ext not in [".csv", ".tsv", ".txt", ".json", ".xlsx", ".xls"]:
         raise HTTPException(status_code=400, detail="Supported document formats: CSV, TSV, TXT, JSON, or Excel.")
         
-    safe_name = (dataset_name or os.path.splitext(file.filename)[0]).lower().replace(" ", "_").replace("-", "_")
+    safe_name = (dataset_name or os.path.splitext(orig_filename)[0]).lower().replace(" ", "_").replace("-", "_")
     # Clean characters
     safe_name = "".join(c for c in safe_name if c.isalnum() or c == "_")
     if not safe_name:
         safe_name = "uploaded_dataset"
         
     dest_path = os.path.join(UPLOADS_DIR, f"{safe_name}.csv")
-    temp_path = os.path.join(UPLOADS_DIR, f"temp_{file.filename}")
+    temp_path = os.path.join(UPLOADS_DIR, f"temp_{orig_filename}")
     
     with open(temp_path, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)

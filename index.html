@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DELTASCOPE — Browser Launcher & Research OS Index</title>
+  <style>
+    :root {
+      --bg: #FAF8FF;
+      --surface: #FFFFFF;
+      --surface-soft: #F5F3FF;
+      --border: #E9D5FF;
+      --border-strong: #C4B5FD;
+      --primary: #7C3AED;
+      --primary-dark: #6D28D9;
+      --text: #1E1B4B;
+      --muted: #4B5563;
+      --sub: #6B7280;
+      --green: #059669;
+      --green-bg: #ECFDF5;
+      --green-border: #A7F3D0;
+      --amber: #B45309;
+      --amber-bg: #FFFBEB;
+      --amber-border: #FDE68A;
+      --red: #B91C1C;
+      --red-bg: #FEF2F2;
+      --red-border: #FECACA;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Bengali", Arial, sans-serif;
+      background: radial-gradient(circle at top right, #EDE9FE 0%, var(--bg) 52%);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      line-height: 1.55;
+    }
+
+    .container {
+      max-width: 820px;
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      box-shadow: 0 20px 45px rgba(109, 40, 217, 0.08);
+      overflow: hidden;
+    }
+
+    .header {
+      background: var(--surface-soft);
+      border-bottom: 1px solid var(--border);
+      padding: 22px 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .logo {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #7C3AED, #4F46E5);
+      color: #FFFFFF;
+      font-size: 24px;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 14px rgba(124, 58, 237, 0.25);
+    }
+
+    .brand h1 {
+      font-size: 19px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge {
+      font-size: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #EDE9FE;
+      color: var(--primary-dark);
+      border: 1px solid var(--border-strong);
+      font-weight: 700;
+    }
+
+    .brand p {
+      font-size: 12px;
+      color: var(--sub);
+      margin-top: 2px;
+    }
+
+    .poll-pill {
+      font-size: 11px;
+      font-family: ui-monospace, monospace;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      color: var(--primary-dark);
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 600;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--primary);
+      animation: pulse 1.5s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+
+    .content {
+      padding: 26px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .status-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 14px;
+    }
+
+    .status-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 15px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .status-card .label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--primary-dark);
+    }
+
+    .status-card .sub {
+      font-size: 12px;
+      color: var(--muted);
+      font-family: ui-monospace, monospace;
+      margin-top: 2px;
+    }
+
+    .pill {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+      border: 1px solid transparent;
+    }
+
+    .pill.online {
+      background: var(--green-bg);
+      color: var(--green);
+      border-color: var(--green-border);
+    }
+
+    .pill.offline {
+      background: var(--red-bg);
+      color: var(--red);
+      border-color: var(--red-border);
+    }
+
+    .pill.checking {
+      background: var(--amber-bg);
+      color: var(--amber);
+      border-color: var(--amber-border);
+    }
+
+    .hero-box {
+      border-radius: 14px;
+      padding: 18px 20px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .hero-box.ready {
+      background: var(--green-bg);
+      border-color: var(--green-border);
+    }
+
+    .hero-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    .hero-desc {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .steps {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    .steps ol {
+      padding-left: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #EDE9FE;
+      color: var(--primary-dark);
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: all 0.15s ease;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #7C3AED, #4F46E5);
+      color: #FFFFFF;
+      box-shadow: 0 6px 14px rgba(124, 58, 237, 0.25);
+    }
+
+    .btn-primary:hover {
+      opacity: 0.94;
+      transform: translateY(-1px);
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--primary-dark);
+      border-color: var(--border-strong);
+    }
+
+    .btn-secondary:hover {
+      background: var(--surface-soft);
+    }
+
+    .info-note {
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--amber-bg);
+      border: 1px solid var(--amber-border);
+      border-radius: 12px;
+      padding: 12px 16px;
+    }
+
+    .engines {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 10px;
+    }
+
+    .engine-chip {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 11px;
+    }
+
+    .engine-chip strong {
+      display: block;
+      color: var(--primary-dark);
+      margin-bottom: 2px;
+    }
+
+    .engine-chip span {
+      color: var(--sub);
+    }
+
+    .footer {
+      background: var(--surface-soft);
+      border-top: 1px solid var(--border);
+      padding: 14px 28px;
+      font-size: 11px;
+      color: var(--sub);
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="brand">
+        <div class="logo">Δ</div>
+        <div>
+          <h1>DELTASCOPE <span class="badge">Research OS v1.0</span></h1>
+          <p>Folder Browser Index &amp; Workspace Launcher</p>
+        </div>
+      </div>
+      <div class="poll-pill" id="pollPill">
+        <span class="dot"></span>
+        <span id="pollText">সার্ভার যাচাই করা হচ্ছে...</span>
+      </div>
+    </div>
+
+    <div class="content">
+      <div class="status-grid">
+        <div class="status-card">
+          <div>
+            <div class="label">Frontend App (Next.js)</div>
+            <div class="sub">http://localhost:3000</div>
+          </div>
+          <span class="pill checking" id="feStatus">Checking...</span>
+        </div>
+
+        <div class="status-card">
+          <div>
+            <div class="label">Python Math Backend (FastAPI)</div>
+            <div class="sub">http://127.0.0.1:8000</div>
+          </div>
+          <span class="pill checking" id="beStatus">Checking...</span>
+        </div>
+      </div>
+
+      <div class="hero-box" id="heroBox">
+        <div class="hero-title" id="heroTitle">DELTASCOPE ওয়ার্কস্পেস কানেকশন যাচাই করা হচ্ছে...</div>
+        <div class="hero-desc" id="heroDesc">
+          সার্ভার চালু থাকলে এই পেজটি স্বয়ংক্রিয়ভাবে মূল অ্যাপ্লিকেশন (<code>http://localhost:3000</code>)-এ নিয়ে যাবে।
+        </div>
+
+        <div class="steps" id="offlineSteps" style="display: none;">
+          <ol>
+            <li>প্রজেক্ট ফোল্ডারের ভেতরে থাকা <code>start_deltascope.bat</code> ফাইলে <strong>ডাবল-ক্লিক</strong> করুন।</li>
+            <li>টার্মিনাল উইন্ডো দুটি ব্যাকএন্ড (Python FastAPI) এবং ফ্রন্টএন্ড (Next.js) চালু করবে।</li>
+            <li>সার্ভার চালু হওয়া মাত্রই এই পেজটি <strong>অটোমেটিক ওপেন</strong> হয়ে যাবে (কোনো রিফ্রেশ লাগবে না)।</li>
+          </ol>
+        </div>
+
+        <div class="actions">
+          <a class="btn btn-primary" href="http://localhost:3000" id="openAppBtn">
+            Open DELTASCOPE Workspace (localhost:3000)
+          </a>
+          <a class="btn btn-secondary" href="http://127.0.0.1:8000/docs" target="_blank" rel="noopener">
+            FastAPI Docs (:8000/docs)
+          </a>
+          <button class="btn btn-secondary" type="button" onclick="checkServers(true)">
+            Recheck Now
+          </button>
+          <button class="btn btn-secondary" type="button" id="cancelAutoBtn" onclick="toggleAutoRedirect()" style="display:none;">
+            Pause Auto-Open
+          </button>
+        </div>
+      </div>
+
+      <div class="info-note">
+        <strong>গুরুত্বপূর্ণ তথ্য:</strong> DELTASCOPE কোনো সাধারণ স্ট্যাটিক ওয়েবসাইট নয়—এটি একটি পূর্ণাঙ্গ <strong>Full-Stack Research OS</strong> যেখানে আপনার সমস্ত রিগ্রেশন, ফিক্সড ইফেক্টস ও ডায়াগনস্টিকস <strong>Python (Statsmodels, SciPy, DuckDB)</strong> দিয়ে গণনা করা হয়। এজন্য ব্রাউজারে চালানোর আগে <code>start_deltascope.bat</code> চালু থাকা প্রয়োজন।
+      </div>
+
+      <div class="engines">
+        <div class="engine-chip">
+          <strong>1. Data Universe</strong>
+          <span>DuckDB OLAP, Upload CSV/Excel &amp; Live WDI</span>
+        </div>
+        <div class="engine-chip">
+          <strong>2. Statistical Lab</strong>
+          <span>Pooled OLS, Fixed Effects, VIF, DW &amp; JB</span>
+        </div>
+        <div class="engine-chip">
+          <strong>3. Discovery Engine</strong>
+          <span>Evidence Cards &amp; Confounder Checks</span>
+        </div>
+        <div class="engine-chip">
+          <strong>4. Scenario Lab</strong>
+          <span>Policy Elasticity &amp; 5-Year Projections</span>
+        </div>
+        <div class="engine-chip">
+          <strong>5. AI Assistant</strong>
+          <span>Zero-Hallucination Grounded Synthesis</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <span>Project Root: <code>c:\Devpost Kairo project\</code></span>
+      <span>Deterministic Statistics (SciPy / Statsmodels / DuckDB)</span>
+    </div>
+  </div>
+
+  <script>
+    const FRONTEND_URL = "http://localhost:3000";
+    const BACKEND_URL = "http://127.0.0.1:8000/";
+    let autoRedirect = !window.location.search.includes("stay=1");
+    let redirected = false;
+    let countdownTimer = null;
+
+    async function probe(url) {
+      const controller = new AbortController();
+      const id = setTimeout(() => controller.abort(), 1400);
+      try {
+        await fetch(url, { mode: "no-cors", cache: "no-store", signal: controller.signal });
+        clearTimeout(id);
+        return true;
+      } catch (e) {
+        clearTimeout(id);
+        return false;
+      }
+    }
+
+    function toggleAutoRedirect() {
+      autoRedirect = false;
+      if (countdownTimer) clearTimeout(countdownTimer);
+      document.getElementById("cancelAutoBtn").style.display = "none";
+      document.getElementById("pollText").textContent = "অটো-ওপেন বিরত রাখা হয়েছে — বাটনে ক্লিক করে প্রবেশ করুন";
+    }
+
+    async function checkServers(manual = false) {
+      const [feOk, beOk] = await Promise.all([probe(FRONTEND_URL), probe(BACKEND_URL)]);
+
+      const feEl = document.getElementById("feStatus");
+      const beEl = document.getElementById("beStatus");
+      const heroBox = document.getElementById("heroBox");
+      const heroTitle = document.getElementById("heroTitle");
+      const heroDesc = document.getElementById("heroDesc");
+      const offlineSteps = document.getElementById("offlineSteps");
+      const pollText = document.getElementById("pollText");
+      const cancelBtn = document.getElementById("cancelAutoBtn");
+
+      feEl.textContent = feOk ? "Online (:3000)" : "Offline";
+      feEl.className = "pill " + (feOk ? "online" : "offline");
+
+      beEl.textContent = beOk ? "Online (:8000)" : "Offline";
+      beEl.className = "pill " + (beOk ? "online" : "offline");
+
+      if (feOk && beOk) {
+        heroBox.classList.add("ready");
+        offlineSteps.style.display = "none";
+        heroTitle.textContent = "সব সার্ভার সচল রয়েছে! DELTASCOPE ওপেন হচ্ছে...";
+        heroDesc.innerHTML = "ব্যাকএন্ড (<code>:8000</code>) ও ফ্রন্টএন্ড (<code>:3000</code>) উভয়ই কানেক্টেড। এখনই মূল ওয়ার্কস্পেসে প্রবেশ করা হচ্ছে।";
+        pollText.textContent = "সব সিস্টেম অনলাইন";
+
+        if (autoRedirect && !redirected) {
+          cancelBtn.style.display = "inline-flex";
+          redirected = true;
+          countdownTimer = setTimeout(() => {
+            if (autoRedirect) {
+              window.location.href = FRONTEND_URL;
+            }
+          }, manual ? 200 : 800);
+        }
+      } else if (feOk && !beOk) {
+        heroBox.classList.remove("ready");
+        offlineSteps.style.display = "block";
+        heroTitle.textContent = "ফ্রন্টএন্ড চালু আছে, তবে Python ব্যাকএন্ড (:8000) চালু নেই";
+        heroDesc.innerHTML = "সম্পূর্ণ পরিসংখ্যান ও মডেল চালানোর জন্য ফোল্ডার থেকে <code>start_deltascope.bat</code> (অথবা <code>run_backend.bat</code>) চালু করুন।";
+        pollText.textContent = "অপেক্ষমাণ (:8000 ব্যাকএন্ড অফলাইন)";
+      } else {
+        heroBox.classList.remove("ready");
+        offlineSteps.style.display = "block";
+        heroTitle.textContent = "সার্ভার এখনো চালু নেই — ১ ক্লিকেই চালু করুন";
+        heroDesc.innerHTML = "নিচের ধাপ অনুসরণ করে <code>start_deltascope.bat</code> চালু করলে স্বয়ংক্রিয়ভাবে ব্রাউজারে DELTASCOPE ওপেন হয়ে যাবে।";
+        pollText.textContent = "লাইভ চেক চলছে (প্রতি ২ সেকেন্ডে)...";
+      }
+    }
+
+    checkServers(false);
+    setInterval(() => checkServers(false), 2000);
+  </script>
+</body>
+</html>
