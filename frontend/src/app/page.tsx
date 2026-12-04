@@ -215,7 +215,7 @@ export default function Home() {
     try {
       const res = await uploadDatasetFile(file);
       showNotification(`Document '${file.name}' (${res.row_count} rows, ${res.column_count} cols) uploaded successfully!`);
-      
+
       const updatedDatasets = await fetchDatasets();
       setDatasets(updatedDatasets);
       setSelectedDatasetId(res.dataset_id);
