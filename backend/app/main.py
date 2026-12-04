@@ -24,7 +24,13 @@ app.include_router(router)
 @app.on_event("startup")
 def startup_event():
     curated_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "../data/curated"))
-    generate_curated_datasets(curated_path)
+    edu_file = os.path.join(curated_path, "global_education_digital_economy_2000_2023.csv")
+    if os.path.exists(edu_file):
+        return
+    try:
+        generate_curated_datasets(curated_path)
+    except OSError:
+        pass
 
 @app.get("/")
 def root():

@@ -1,4 +1,5 @@
 import os
+import tempfile
 import duckdb
 import pandas as pd
 import numpy as np
@@ -6,12 +7,29 @@ import httpx
 from typing import List, Dict, Any, Optional
 from app.schemas.models import DatasetMeta, ColumnSummary
 
+def _resolve_writable_dir(preferred: str, fallback_name: str) -> str:
+    try:
+        os.makedirs(preferred, exist_ok=True)
+        probe = os.path.join(preferred, ".write_probe")
+        with open(probe, "w") as f:
+            f.write("ok")
+        os.remove(probe)
+        return preferred
+    except Exception:
+        tmp_dir = os.path.join(tempfile.gettempdir(), "deltascope", fallback_name)
+        os.makedirs(tmp_dir, exist_ok=True)
+        return tmp_dir
+
 CURATED_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../data/curated"))
-UPLOADS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../data/user_uploads"))
+UPLOADS_DIR = _resolve_writable_dir(
+    os.path.abspath(os.path.join(os.path.dirname(__file__), "../../data/user_uploads")),
+    "user_uploads"
+)
 
 class DataService:
     def __init__(self):
-        os.makedirs(CURATED_DIR, exist_ok=True)
+        if not os.path.exists(CURATED_DIR):
+            os.makedirs(CURATED_DIR, exist_ok=True)
         os.makedirs(UPLOADS_DIR, exist_ok=True)
         self.cached_dfs: Dict[str, pd.DataFrame] = {}
 
