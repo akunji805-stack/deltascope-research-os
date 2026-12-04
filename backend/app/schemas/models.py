@@ -134,3 +134,11 @@ class AIResearchQuery(BaseModel):
     user_prompt: Optional[str] = None
     context_data: Optional[Dict[str, Any]] = None
     mode: str = "demo"  # 'demo' or 'live'
+
+
+class ExcelReportRequest(BaseModel):
+    dataset_id: str
+    model_type: Optional[str] = "pooled_ols"
+    regression: Optional[Dict[str, Any]] = None
+    scenario: Optional[Dict[str, Any]] = None
+    correlation: Optional[Dict[str, Any]] = None

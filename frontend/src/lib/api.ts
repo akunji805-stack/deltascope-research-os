@@ -258,3 +258,27 @@ export async function fetchWorldBankLive(country = "BGD", indicator = "NY.GDP.PC
   if (!res.ok) throw new Error("Failed to connect to World Bank");
   return res.json();
 }
+
+export async function downloadExcelReport(payload: {
+  dataset_id: string;
+  model_type?: "pooled_ols" | "fixed_effects";
+  regression?: RegressionResult | null;
+  scenario?: ScenarioSimulationResult | null;
+  correlation?: CorrelationResult | null;
+}, filenamePrefix = "DELTASCOPE_Report") {
+  const res = await fetch(`${API_BASE}/reports/excel`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) throw new Error("Failed to export Excel report");
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${filenamePrefix}_${payload.dataset_id}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}

@@ -34,6 +34,7 @@ import {
   uploadDatasetFile,
   downloadDatasetFile,
   fetchDatasetCsvText,
+  downloadExcelReport,
   DatasetMeta,
   ColumnSummary,
   RegressionResult,
@@ -47,6 +48,7 @@ import {
   getSavedDatasetFromVault,
   deleteDatasetFromVault
 } from "../lib/datasetVault";
+import { exportResearchPdf, exportResearchWord } from "../lib/reportExporters";
 
 const triggerTextDownload = (content: string, filename: string, mimeType: string) => {
   const blob = new Blob([content], { type: mimeType });
@@ -95,7 +97,9 @@ export default function Home() {
   const [notification, setNotification] = useState<string | null>(null);
   const [analysisMode, setAnalysisMode] = useState<string>("ols");
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
+  const [showDossierModal, setShowDossierModal] = useState<boolean>(false);
   const [savedVaultIds, setSavedVaultIds] = useState<string[]>([]);
+  const restoredStorageRef = useRef<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -119,6 +123,7 @@ export default function Home() {
   const [scenarioTarget, setScenarioTarget] = useState<string>("gdp_per_capita_usd");
   const [policyVar, setPolicyVar] = useState<string>("edu_expenditure_gdp_pct");
   const [policyDelta, setPolicyDelta] = useState<number>(12.0);
+  const [scenarioHorizon, setScenarioHorizon] = useState<3 | 5 | 10 | 20>(5);
   const [scenarioResult, setScenarioResult] = useState<ScenarioSimulationResult | null>(null);
 
   // AI Assistant
@@ -132,6 +137,17 @@ export default function Home() {
   };
 
   useEffect(() => {
+    if (!restoredStorageRef.current && typeof window !== "undefined") {
+      restoredStorageRef.current = true;
+      const lastId = window.localStorage.getItem("deltascope_last_dataset_id");
+      if (lastId && lastId !== selectedDatasetId) {
+        setSelectedDatasetId(lastId);
+        return;
+      }
+    }
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("deltascope_last_dataset_id", selectedDatasetId);
+    }
     loadAll(selectedDatasetId);
   }, [selectedDatasetId]);
 
@@ -243,7 +259,7 @@ export default function Home() {
       }
       if (activeScenTarget && activePolicy) {
         try {
-          const scen = await runScenarioSimulation(targetDsId, activeScenTarget, activePolicy, policyDelta);
+          const scen = await runScenarioSimulation(targetDsId, activeScenTarget, activePolicy, policyDelta, scenarioHorizon);
           setScenarioResult(scen);
         } catch (e) {
           setScenarioResult(null);
@@ -289,10 +305,17 @@ export default function Home() {
   };
 
   const handleDeleteFromVault = async () => {
-    await deleteDatasetFromVault(selectedDatasetId);
+    const removedId = selectedDatasetId;
+    await deleteDatasetFromVault(removedId);
     const updatedVault = await listSavedDatasetsFromVault();
     setSavedVaultIds(updatedVault.map(v => v.id));
-    showNotification(`Removed '${selectedDatasetId}' from your Browser Library.`);
+    if (typeof window !== "undefined" && window.localStorage.getItem("deltascope_last_dataset_id") === removedId) {
+      window.localStorage.removeItem("deltascope_last_dataset_id");
+    }
+    showNotification(`Removed '${removedId}' from your Browser Library.`);
+    if (!activeDatasetObj?.is_curated) {
+      setSelectedDatasetId("global_education_digital_economy_2000_2023");
+    }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -393,13 +416,70 @@ export default function Home() {
     }
   };
 
-  const handleSimulateScenario = async (delta: number) => {
+  const handleSimulateScenario = async (
+    delta: number = policyDelta,
+    horizonOverride?: 3 | 5 | 10 | 20,
+    targetOverride?: string,
+    policyOverride?: string
+  ) => {
+    const nextHorizon = horizonOverride ?? scenarioHorizon;
+    const nextTarget = targetOverride ?? scenarioTarget;
+    const nextPolicy = policyOverride ?? policyVar;
     setPolicyDelta(delta);
+    if (horizonOverride) setScenarioHorizon(horizonOverride);
+    if (targetOverride) setScenarioTarget(targetOverride);
+    if (policyOverride) setPolicyVar(policyOverride);
     try {
-      const res = await runScenarioSimulation(selectedDatasetId, scenarioTarget, policyVar, delta);
+      const res = await runScenarioSimulation(selectedDatasetId, nextTarget, nextPolicy, delta, nextHorizon);
       setScenarioResult(res);
     } catch (err: any) {
       showNotification(`Simulation notice: ${err.message}`);
+    }
+  };
+
+  const handleFormalExport = async (format: "pdf" | "docx" | "xlsx", scope: "full" | "model" | "scenario") => {
+    try {
+      if (format === "pdf") {
+        exportResearchPdf({
+          datasetId: selectedDatasetId,
+          modelType,
+          regression: regressionResult,
+          scenario: scenarioResult,
+          discoveries: discoveryCards,
+          scope
+        });
+        showNotification("Formal PDF report downloaded!");
+      } else if (format === "docx") {
+        await exportResearchWord({
+          datasetId: selectedDatasetId,
+          modelType,
+          regression: regressionResult,
+          scenario: scenarioResult,
+          discoveries: discoveryCards,
+          scope
+        });
+        showNotification("Microsoft Word (.docx) report downloaded!");
+      } else if (format === "xlsx") {
+        const prefix =
+          scope === "scenario"
+            ? "DELTASCOPE_Forecast"
+            : scope === "model"
+            ? "DELTASCOPE_Model"
+            : "DELTASCOPE_Dossier";
+        await downloadExcelReport(
+          {
+            dataset_id: selectedDatasetId,
+            model_type: modelType,
+            regression: scope === "scenario" ? null : regressionResult,
+            scenario: scope === "model" ? null : scenarioResult,
+            correlation: scope === "full" ? correlationResult : null
+          },
+          prefix
+        );
+        showNotification("Formal Excel (.xlsx) workbook downloaded!");
+      }
+    } catch (err: any) {
+      showNotification(`Export notice: ${err.message}`);
     }
   };
 
@@ -814,13 +894,37 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
             </p>
 
             <div className="space-y-2 pt-1">
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  onClick={() => handleFormalExport("pdf", "model")}
+                  className="p-2.5 rounded-xl border-2 border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] transition-all text-center"
+                >
+                  <span className="block text-xs font-bold text-[#B91C1C]">PDF Report</span>
+                  <span className="text-[10px] text-[#991B1B]">.pdf</span>
+                </button>
+                <button
+                  onClick={() => handleFormalExport("docx", "model")}
+                  className="p-2.5 rounded-xl border-2 border-[#BFDBFE] bg-[#EFF6FF] hover:bg-[#DBEAFE] transition-all text-center"
+                >
+                  <span className="block text-xs font-bold text-[#1D4ED8]">Word Doc</span>
+                  <span className="text-[10px] text-[#1E40AF]">.docx</span>
+                </button>
+                <button
+                  onClick={() => handleFormalExport("xlsx", "model")}
+                  className="p-2.5 rounded-xl border-2 border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] transition-all text-center"
+                >
+                  <span className="block text-xs font-bold text-[#047857]">Excel Book</span>
+                  <span className="text-[10px] text-[#065F46]">.xlsx</span>
+                </button>
+              </div>
+
               <button
                 onClick={() => handleExportModel("html")}
-                className="w-full text-left p-3 rounded-xl border-2 border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] transition-all flex items-center justify-between text-xs font-semibold text-[#065F46]"
+                className="w-full text-left p-3 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5]/60 hover:bg-[#D1FAE5] transition-all flex items-center justify-between text-xs font-semibold text-[#065F46]"
               >
                 <div>
-                  <span className="block text-xs font-bold text-[#047857]">APA Publication Table &amp; PDF Report (.html)</span>
-                  <span className="text-[11px] text-[#065F46]">Journal-ready double-ruled table for Word, Google Docs &amp; Print-to-PDF</span>
+                  <span className="block text-xs font-bold text-[#047857]">APA Printable Table (.html)</span>
+                  <span className="text-[11px] text-[#065F46]">Journal-ready double-ruled table for Browser Print-to-PDF</span>
                 </div>
                 <ArrowRightIcon className="w-4 h-4 text-[#059669]" />
               </button>
@@ -887,6 +991,71 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                 <div>
                   <span className="block text-xs font-bold text-[#6D28D9]">6. Copy Mathematical Equation</span>
                   <span className="text-[11px] text-[#6B7280]">Copy fitted regression formula directly to your clipboard</span>
+                </div>
+                <ArrowRightIcon className="w-4 h-4 text-[#7C3AED]" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Formal Research Dossier Export Modal */}
+      {showDossierModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-[#FFFFFF] border border-[#E9D5FF] rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
+            <div className="flex items-center justify-between border-b border-[#F3E8FF] pb-3">
+              <h3 className="text-sm font-bold text-[#1E1B4B] flex items-center gap-2">
+                <DownloadIcon className="w-4 h-4 text-[#7C3AED]" />
+                Export Complete Research Dossier
+              </h3>
+              <button
+                onClick={() => setShowDossierModal(false)}
+                className="text-slate-400 hover:text-slate-600 text-sm font-bold"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-xs text-[#6B7280]">
+              Download your full econometric tables, 3/5/10/20-year policy forecasts, and empirical discoveries in formal academic formats:
+            </p>
+            <div className="space-y-2">
+              <button
+                onClick={() => { handleFormalExport("pdf", "full"); setShowDossierModal(false); }}
+                className="w-full text-left p-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] transition-all flex items-center justify-between text-xs font-semibold text-[#991B1B]"
+              >
+                <div>
+                  <span className="block font-bold text-[#B91C1C]">1. Formal PDF Dossier (.pdf)</span>
+                  <span className="text-[11px]">Formatted tables, regression diagnostics &amp; forecast horizon</span>
+                </div>
+                <ArrowRightIcon className="w-4 h-4 text-[#B91C1C]" />
+              </button>
+              <button
+                onClick={() => { handleFormalExport("docx", "full"); setShowDossierModal(false); }}
+                className="w-full text-left p-3 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] hover:bg-[#DBEAFE] transition-all flex items-center justify-between text-xs font-semibold text-[#1E40AF]"
+              >
+                <div>
+                  <span className="block font-bold text-[#1D4ED8]">2. Microsoft Word Document (.docx)</span>
+                  <span className="text-[11px]">Editable APA double-ruled tables for manuscripts &amp; thesis</span>
+                </div>
+                <ArrowRightIcon className="w-4 h-4 text-[#1D4ED8]" />
+              </button>
+              <button
+                onClick={() => { handleFormalExport("xlsx", "full"); setShowDossierModal(false); }}
+                className="w-full text-left p-3 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] transition-all flex items-center justify-between text-xs font-semibold text-[#065F46]"
+              >
+                <div>
+                  <span className="block font-bold text-[#047857]">3. Multi-Sheet Excel Workbook (.xlsx)</span>
+                  <span className="text-[11px]">Separate sheets for Model, Forecast &amp; Correlation Matrix</span>
+                </div>
+                <ArrowRightIcon className="w-4 h-4 text-[#059669]" />
+              </button>
+              <button
+                onClick={() => { handleExportDossier(); setShowDossierModal(false); }}
+                className="w-full text-left p-3 rounded-xl border border-[#DDD6FE] bg-[#FAF8FF] hover:bg-[#EDE9FE] transition-all flex items-center justify-between text-xs font-semibold text-[#1E1B4B]"
+              >
+                <div>
+                  <span className="block font-bold text-[#6D28D9]">4. Research Markdown Dossier (.md)</span>
+                  <span className="text-[11px] text-[#6B7280]">Plain-text reproducible research dossier</span>
                 </div>
                 <ArrowRightIcon className="w-4 h-4 text-[#7C3AED]" />
               </button>
@@ -966,6 +1135,34 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                 </button>
               )}
             </div>
+
+            {savedVaultIds.length > 0 && (
+              <div className="bg-[#FFFFFF] border border-[#DDD6FE] rounded-lg p-2 space-y-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#059669] block">
+                  Saved Library ({savedVaultIds.length})
+                </span>
+                <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
+                  {savedVaultIds.map((vid) => {
+                    const dsMeta = datasets.find((d) => d.id === vid);
+                    const label = (dsMeta?.name || vid).replace(" (Saved)", "");
+                    return (
+                      <button
+                        key={vid}
+                        onClick={() => setSelectedDatasetId(vid)}
+                        className={`text-[10px] px-2 py-0.5 rounded-md font-medium truncate max-w-full border transition-all ${
+                          selectedDatasetId === vid
+                            ? "bg-[#ECFDF5] text-[#047857] border-[#A7F3D0] font-bold"
+                            : "bg-[#FAF8FF] text-[#4B5563] border-[#E9D5FF] hover:bg-[#EDE9FE]"
+                        }`}
+                        title={`Load saved dataset: ${label}`}
+                      >
+                        {label.length > 22 ? label.slice(0, 22) + "..." : label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 5 Core Engines Nav Links */}
@@ -1037,11 +1234,11 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
           </button>
 
           <button
-            onClick={handleExportDossier}
+            onClick={() => setShowDossierModal(true)}
             className="w-full flex items-center justify-center gap-1.5 bg-[#FFFFFF] hover:bg-[#FAF8FF] text-[#374151] border border-[#DDD6FE] px-3 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs"
           >
-            <DownloadIcon className="w-3.5 h-3.5" />
-            <span>Export Dossier (.md)</span>
+            <DownloadIcon className="w-3.5 h-3.5 text-[#7C3AED]" />
+            <span>Export Report (PDF / Word / Excel)</span>
           </button>
 
           <div className="flex items-center justify-between text-[10px] text-[#6B7280] pt-1 px-1 font-mono">
@@ -1793,31 +1990,100 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
           {/* ==================== TAB 4: SCENARIO LAB ==================== */}
           {activeTab === "scenario" && (
             <div className="space-y-6">
-              {/* Scenario Header with Badge */}
+              {/* Scenario Header with Horizon Selector & Controls */}
               <div className="bg-[#FFFFFF] border border-[#E9D5FF] p-5 rounded-xl space-y-4 shadow-xs">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#F3E8FF] pb-4">
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <h3 className="text-xs font-bold text-[#1E1B4B] uppercase tracking-wider flex items-center gap-2">
                         <SlidersIcon className="w-4 h-4 text-[#059669]" />
-                        Scenario Intelligence & What-If Simulation
+                        Scenario Intelligence &amp; Multi-Horizon Prediction
                       </h3>
                       <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#FEF3C7] text-[#92400E] border border-[#FDE68A] font-bold">
-                        ASSUMPTION-BASED SCENARIO SIMULATION
+                        {scenarioHorizon}-YEAR PROJECTION HORIZON
                       </span>
                     </div>
                     <p className="text-xs text-[#6B7280]">
-                      Exploratory policy tool based on empirical elasticity, structural lag dynamics, and historical residual variance.
+                      Exploratory policy forecast using empirical elasticity, dataset historical trend (CAGR), structural lag dynamics, and expanding 95% uncertainty bands.
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2 text-xs">
-                    <span className="text-[#6B7280] font-medium">Policy Shift:</span>
-                    <span className={`font-mono font-bold px-3 py-1 rounded-md text-sm ${policyDelta >= 0 ? "bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]" : "bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]"}`}>
-                      {policyDelta >= 0 ? `+${policyDelta}%` : `${policyDelta}%`}
-                    </span>
+                  {/* 3, 5, 10, 20 Year Horizon Pills */}
+                  <div className="flex items-center gap-1.5 bg-[#F5F3FF] p-1 rounded-lg border border-[#DDD6FE]">
+                    <span className="text-[10px] font-bold text-[#6D28D9] uppercase px-1.5">Horizon:</span>
+                    {([3, 5, 10, 20] as const).map((yr) => (
+                      <button
+                        key={yr}
+                        onClick={() => handleSimulateScenario(policyDelta, yr)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-bold transition-all ${
+                          scenarioHorizon === yr
+                            ? "bg-[#6D28D9] text-white shadow-xs"
+                            : "text-[#4B5563] hover:bg-[#EDE9FE] hover:text-[#6D28D9]"
+                        }`}
+                      >
+                        {yr}Y
+                      </button>
+                    ))}
                   </div>
                 </div>
+
+                {/* Target & Policy Lever Variable Selectors */}
+                {(() => {
+                  const numCols = columnSummaries
+                    .filter((c) => c.mean !== null && c.name !== "year" && c.name !== "id" && !c.name.toLowerCase().includes("code"))
+                    .map((c) => c.name);
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="bg-[#FAF8FF] p-3 rounded-lg border border-[#EDE9FE]">
+                        <label className="text-[10px] font-bold uppercase tracking-wider text-[#6D28D9] block mb-1">
+                          Outcome Variable to Forecast (Y)
+                        </label>
+                        <select
+                          value={scenarioTarget}
+                          onChange={(e) => {
+                            const nextT = e.target.value;
+                            const nextP = policyVar === nextT ? (numCols.find((c) => c !== nextT) || policyVar) : policyVar;
+                            handleSimulateScenario(policyDelta, scenarioHorizon, nextT, nextP);
+                          }}
+                          className="w-full bg-white border border-[#DDD6FE] rounded-md px-2.5 py-1.5 text-xs font-semibold text-[#1E1B4B] focus:outline-none focus:border-[#7C3AED]"
+                        >
+                          {numCols.map((col) => (
+                            <option key={col} value={col}>{col}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="bg-[#FAF8FF] p-3 rounded-lg border border-[#EDE9FE]">
+                        <label className="text-[10px] font-bold uppercase tracking-wider text-[#6D28D9] block mb-1">
+                          Policy Lever Variable (X)
+                        </label>
+                        <select
+                          value={policyVar}
+                          onChange={(e) => handleSimulateScenario(policyDelta, scenarioHorizon, scenarioTarget, e.target.value)}
+                          className="w-full bg-white border border-[#DDD6FE] rounded-md px-2.5 py-1.5 text-xs font-semibold text-[#1E1B4B] focus:outline-none focus:border-[#7C3AED]"
+                        >
+                          {numCols.filter((col) => col !== scenarioTarget).map((col) => (
+                            <option key={col} value={col}>{col}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="bg-[#FAF8FF] p-3 rounded-lg border border-[#EDE9FE] flex flex-col justify-between">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-[#6D28D9]">
+                          Policy Intervention Shift
+                        </span>
+                        <div className="flex items-center justify-between mt-1">
+                          <span className={`font-mono font-bold px-2.5 py-1 rounded-md text-xs ${policyDelta >= 0 ? "bg-[#ECFDF5] text-[#059669] border border-[#A7F3D0]" : "bg-[#FEF2F2] text-[#B91C1C] border border-[#FECACA]"}`}>
+                            {policyDelta >= 0 ? `+${policyDelta}%` : `${policyDelta}%`}
+                          </span>
+                          <span className="text-[11px] font-mono text-[#6B7280]">
+                            Horizon: {scenarioResult?.time_horizon || `${scenarioHorizon} Years`}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Slider */}
                 <div className="bg-[#FAF8FF] p-4 rounded-xl border border-[#EDE9FE] space-y-3">
@@ -1853,71 +2119,219 @@ DELTASCOPE Platform — MIT License — Academic Reproducibility Guaranteed.`;
                 </div>
               </div>
 
-              {/* Simulation Trajectory Grid */}
+              {/* Simulation Trajectory Grid & Chart */}
               {scenarioResult && (
                 <div className="bg-[#FFFFFF] border border-[#E9D5FF] rounded-xl p-5 space-y-5 shadow-xs">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#F3E8FF] pb-3">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-[#F3E8FF] pb-3">
                     <div>
                       <h4 className="text-sm font-bold text-[#1E1B4B]">
-                        Simulated Trajectory: Baseline vs. Policy Intervention ({scenarioResult.target_variable})
+                        {scenarioHorizon}-Year Trajectory ({scenarioResult.time_horizon}): {scenarioResult.target_variable}
                       </h4>
                       <p className="text-xs text-[#6B7280] mt-0.5">
-                        Empirical Sample Elasticity: <strong className="text-[#7C3AED] font-mono">{scenarioResult.elasticity_coefficient}</strong> (2-year structural gestation lag applied)
+                        Empirical Sample Elasticity: <strong className="text-[#7C3AED] font-mono">{scenarioResult.elasticity_coefficient}</strong> · 2-year structural gestation lag applied
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-4 text-xs font-medium">
-                      <span className="flex items-center gap-1.5 text-[#6B7280]">
-                        <span className="w-3 h-1 bg-[#9CA3AF] rounded-full inline-block"></span> Baseline Organic
-                      </span>
-                      <span className="flex items-center gap-1.5 text-[#059669] font-bold">
-                        <span className="w-3 h-1 bg-[#10B981] rounded-full inline-block"></span> Scenario (+{policyDelta}%)
-                      </span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[10px] font-bold text-[#6D28D9] uppercase tracking-wider">Export Forecast:</span>
+                      <button
+                        onClick={() => handleFormalExport("pdf", "scenario")}
+                        className="text-[11px] bg-[#FEF2F2] hover:bg-[#FEE2E2] text-[#B91C1C] border border-[#FECACA] px-2.5 py-1 rounded-md font-semibold transition-all"
+                      >
+                        PDF (.pdf)
+                      </button>
+                      <button
+                        onClick={() => handleFormalExport("docx", "scenario")}
+                        className="text-[11px] bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] border border-[#BFDBFE] px-2.5 py-1 rounded-md font-semibold transition-all"
+                      >
+                        Word (.docx)
+                      </button>
+                      <button
+                        onClick={() => handleFormalExport("xlsx", "scenario")}
+                        className="text-[11px] bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#059669] border border-[#A7F3D0] px-2.5 py-1 rounded-md font-semibold transition-all"
+                      >
+                        Excel (.xlsx)
+                      </button>
                     </div>
                   </div>
 
-                  {/* 5-Year Cards */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
-                    {scenarioResult.series.years.map((year, idx) => {
-                      const base = scenarioResult.series.baseline_values[idx];
-                      const scen = scenarioResult.series.scenario_values[idx];
-                      const lower = scenarioResult.series.uncertainty_lower[idx];
-                      const upper = scenarioResult.series.uncertainty_upper[idx];
-                      const diff = scen - base;
+                  {/* Pure SVG Trajectory Visualization */}
+                  {(() => {
+                    const { years, baseline_values, scenario_values, uncertainty_lower, uncertainty_upper } = scenarioResult.series;
+                    if (!years || years.length === 0) return null;
+                    const W = 760;
+                    const H = 210;
+                    const padL = 62;
+                    const padR = 24;
+                    const padT = 18;
+                    const padB = 32;
+                    const plotW = W - padL - padR;
+                    const plotH = H - padT - padB;
 
-                      return (
-                        <div key={year} className="bg-[#FAF8FF] border border-[#EDE9FE] p-4 rounded-xl text-center space-y-2">
-                          <span className="text-[11px] font-bold text-[#6D28D9] bg-[#EDE9FE] px-3 py-1 rounded-full border border-[#DDD6FE] font-mono">
-                            Year {year}
-                          </span>
+                    const allVals = [...baseline_values, ...scenario_values, ...uncertainty_lower, ...uncertainty_upper];
+                    const minVal = Math.min(...allVals);
+                    const maxVal = Math.max(...allVals);
+                    const span = maxVal - minVal || 1;
+                    const yMin = minVal - span * 0.08;
+                    const yMax = maxVal + span * 0.08;
 
-                          <div className="pt-2">
-                            <p className="text-[10px] text-[#6B7280] uppercase tracking-wider font-semibold">Simulated Value</p>
-                            <p className="text-xl font-black text-[#059669] font-mono mt-0.5">
-                              {Math.round(scen).toLocaleString()}
-                            </p>
-                          </div>
+                    const toX = (i: number) => padL + (years.length === 1 ? plotW / 2 : (i / (years.length - 1)) * plotW);
+                    const toY = (v: number) => padT + plotH - ((v - yMin) / (yMax - yMin || 1)) * plotH;
 
-                          <div className="text-[11px] text-[#4B5563] flex items-center justify-between border-t border-[#EDE9FE] pt-2 font-mono">
-                            <span>Base: {Math.round(base).toLocaleString()}</span>
-                            <span className={diff >= 0 ? "text-[#059669] font-bold" : "text-[#B91C1C] font-bold"}>
-                              {diff >= 0 ? `+${Math.round(diff).toLocaleString()}` : `-${Math.round(Math.abs(diff)).toLocaleString()}`}
+                    const basePath = baseline_values.map((v, i) => `${i === 0 ? "M" : "L"}${toX(i).toFixed(1)},${toY(v).toFixed(1)}`).join(" ");
+                    const scenPath = scenario_values.map((v, i) => `${i === 0 ? "M" : "L"}${toX(i).toFixed(1)},${toY(v).toFixed(1)}`).join(" ");
+                    const bandPath = [
+                      ...uncertainty_upper.map((v, i) => `${i === 0 ? "M" : "L"}${toX(i).toFixed(1)},${toY(v).toFixed(1)}`),
+                      ...uncertainty_lower.slice().reverse().map((v, revIdx) => {
+                        const i = uncertainty_lower.length - 1 - revIdx;
+                        return `L${toX(i).toFixed(1)},${toY(v).toFixed(1)}`;
+                      }),
+                      "Z"
+                    ].join(" ");
+
+                    return (
+                      <div className="bg-[#FAF8FF] border border-[#EDE9FE] rounded-xl p-3">
+                        <div className="flex items-center justify-between text-[11px] px-2 pb-1.5">
+                          <span className="font-bold text-[#1E1B4B]">Forecast Trajectory Curve ({years[0]}–{years[years.length - 1]})</span>
+                          <div className="flex items-center gap-4">
+                            <span className="flex items-center gap-1.5 text-[#6B7280]">
+                              <span className="w-3 h-0.5 bg-[#9CA3AF] inline-block"></span> Baseline Organic
+                            </span>
+                            <span className="flex items-center gap-1.5 text-[#059669] font-bold">
+                              <span className="w-3 h-0.5 bg-[#10B981] inline-block"></span> Scenario ({policyDelta >= 0 ? `+${policyDelta}%` : `${policyDelta}%`})
+                            </span>
+                            <span className="flex items-center gap-1.5 text-[#047857]">
+                              <span className="w-3 h-2 bg-[#10B981]/20 border border-[#A7F3D0] inline-block"></span> 95% Band
                             </span>
                           </div>
-
-                          <div className="text-[10px] text-[#6B7280] font-mono pt-1">
-                            95% Band: [{Math.round(lower).toLocaleString()} - {Math.round(upper).toLocaleString()}]
-                          </div>
                         </div>
-                      );
-                    })}
+                        <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto overflow-visible">
+                          {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+                            const val = yMin + (yMax - yMin) * (1 - t);
+                            const yPos = padT + plotH * t;
+                            return (
+                              <g key={t}>
+                                <line x1={padL} y1={yPos} x2={W - padR} y2={yPos} stroke="#E9D5FF" strokeDasharray="3 3" strokeWidth="1" />
+                                <text x={padL - 8} y={yPos + 3} textAnchor="end" fontSize="10" fill="#6B7280" fontFamily="monospace">
+                                  {Math.round(val).toLocaleString()}
+                                </text>
+                              </g>
+                            );
+                          })}
+                          <path d={bandPath} fill="#10B981" fillOpacity="0.14" />
+                          <path d={basePath} fill="none" stroke="#9CA3AF" strokeWidth="2" strokeDasharray="5 4" />
+                          <path d={scenPath} fill="none" stroke="#059669" strokeWidth="2.6" />
+                          {years.map((yr, i) => {
+                            const showTick = years.length <= 6 || i === 0 || i === years.length - 1 || (i + 1) % Math.ceil(years.length / 5) === 0;
+                            return (
+                              <g key={yr}>
+                                <circle cx={toX(i)} cy={toY(scenario_values[i])} r={years.length > 10 ? 2.5 : 3.5} fill="#059669" />
+                                {showTick && (
+                                  <text x={toX(i)} y={H - 8} textAnchor="middle" fontSize="10" fill="#4B5563" fontFamily="monospace">
+                                    {yr}
+                                  </text>
+                                )}
+                              </g>
+                            );
+                          })}
+                        </svg>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Milestone Cards */}
+                  {(() => {
+                    const years = scenarioResult.series.years;
+                    const milestoneIndices =
+                      years.length <= 5
+                        ? years.map((_, i) => i)
+                        : [0, 2, 4, 9, 14, 19].filter((i) => i < years.length);
+                    return (
+                      <div className={`grid grid-cols-1 sm:grid-cols-2 ${milestoneIndices.length === 3 ? "md:grid-cols-3" : "md:grid-cols-5"} gap-3`}>
+                        {milestoneIndices.map((idx) => {
+                          const year = years[idx];
+                          const base = scenarioResult.series.baseline_values[idx];
+                          const scen = scenarioResult.series.scenario_values[idx];
+                          const lower = scenarioResult.series.uncertainty_lower[idx];
+                          const upper = scenarioResult.series.uncertainty_upper[idx];
+                          const diff = scen - base;
+
+                          return (
+                            <div key={year} className="bg-[#FAF8FF] border border-[#EDE9FE] p-4 rounded-xl text-center space-y-2">
+                              <span className="text-[11px] font-bold text-[#6D28D9] bg-[#EDE9FE] px-3 py-1 rounded-full border border-[#DDD6FE] font-mono">
+                                Year {year} (+{idx + 1}Y)
+                              </span>
+
+                              <div className="pt-2">
+                                <p className="text-[10px] text-[#6B7280] uppercase tracking-wider font-semibold">Simulated Value</p>
+                                <p className="text-xl font-black text-[#059669] font-mono mt-0.5">
+                                  {Math.round(scen).toLocaleString()}
+                                </p>
+                              </div>
+
+                              <div className="text-[11px] text-[#4B5563] flex items-center justify-between border-t border-[#EDE9FE] pt-2 font-mono">
+                                <span>Base: {Math.round(base).toLocaleString()}</span>
+                                <span className={diff >= 0 ? "text-[#059669] font-bold" : "text-[#B91C1C] font-bold"}>
+                                  {diff >= 0 ? `+${Math.round(diff).toLocaleString()}` : `-${Math.round(Math.abs(diff)).toLocaleString()}`}
+                                </span>
+                              </div>
+
+                              <div className="text-[10px] text-[#6B7280] font-mono pt-1">
+                                95% Band: [{Math.round(lower).toLocaleString()} - {Math.round(upper).toLocaleString()}]
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Full Year-by-Year Forecast Table (especially useful for 10Y / 20Y) */}
+                  <div className="border border-[#EDE9FE] rounded-xl overflow-hidden">
+                    <div className="bg-[#F5F3FF] px-4 py-2 border-b border-[#E9D5FF] flex items-center justify-between text-xs">
+                      <span className="font-bold text-[#1E1B4B]">Complete Year-by-Year Projection Schedule ({scenarioResult.series.years.length} Years)</span>
+                      <span className="text-[11px] text-[#6D28D9] font-mono">{scenarioResult.time_horizon}</span>
+                    </div>
+                    <div className="max-h-64 overflow-y-auto">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-[#FAF8FF] text-[#6D28D9] uppercase text-[10px] sticky top-0 border-b border-[#EDE9FE]">
+                          <tr>
+                            <th className="px-4 py-2 font-bold">Year</th>
+                            <th className="px-4 py-2 font-bold text-right">Baseline Organic</th>
+                            <th className="px-4 py-2 font-bold text-right">Policy Scenario</th>
+                            <th className="px-4 py-2 font-bold text-right">Net Gain</th>
+                            <th className="px-4 py-2 font-bold text-right">95% Uncertainty Band</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F3E8FF] font-mono">
+                          {scenarioResult.series.years.map((yr, idx) => {
+                            const b = scenarioResult.series.baseline_values[idx];
+                            const s = scenarioResult.series.scenario_values[idx];
+                            const l = scenarioResult.series.uncertainty_lower[idx];
+                            const u = scenarioResult.series.uncertainty_upper[idx];
+                            const d = s - b;
+                            return (
+                              <tr key={yr} className="hover:bg-[#FAF8FF]">
+                                <td className="px-4 py-1.5 font-bold text-[#1E1B4B]">{yr}</td>
+                                <td className="px-4 py-1.5 text-right text-[#4B5563]">{b.toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+                                <td className="px-4 py-1.5 text-right font-bold text-[#059669]">{s.toLocaleString(undefined, { maximumFractionDigits: 2 })}</td>
+                                <td className={`px-4 py-1.5 text-right font-bold ${d >= 0 ? "text-[#059669]" : "text-[#B91C1C]"}`}>
+                                  {d >= 0 ? "+" : ""}{d.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                                </td>
+                                <td className="px-4 py-1.5 text-right text-[#6B7280]">[{l.toLocaleString(undefined, { maximumFractionDigits: 1 })} - {u.toLocaleString(undefined, { maximumFractionDigits: 1 })}]</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
 
                   {/* Scientific Disclaimer */}
                   <div className="bg-[#FFFBEB] border border-[#FDE68A] p-4 rounded-xl flex items-start gap-3 text-xs text-[#92400E]">
                     <AlertCircleIcon className="w-5 h-5 text-[#D97706] shrink-0 mt-0.5" />
                     <p className="leading-relaxed">
-                      <strong>SCIENTIFIC INTEGRITY NOTICE:</strong> Results are illustrative simulations based on user-defined assumptions. They do not represent guaranteed outcomes or confirmed causal estimates.
+                      <strong>SCIENTIFIC INTEGRITY NOTICE:</strong> Results are illustrative simulations based on empirical sample elasticity and historical trend. They do not represent guaranteed outcomes or confirmed causal estimates.
                     </p>
                   </div>
                 </div>

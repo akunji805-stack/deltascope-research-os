@@ -10,8 +10,8 @@ class ScenarioSimulator:
         target = req.target_variable
         policy = req.policy_variable
         delta_pct = req.policy_delta_pct
-        horizon = req.time_horizon_years
-        
+        horizon = max(1, min(30, int(req.time_horizon_years or 5)))
+
         # Calculate empirical relationship via OLS if both variables exist
         sub_df = df[[target, policy]].dropna()
         if len(sub_df) < 5:
@@ -33,18 +33,37 @@ class ScenarioSimulator:
             except Exception:
                 elasticity = 0.35
 
-        # Historical baseline projection
-        # Use latest year mean or country trend
-        if "year" in df.columns:
-            latest_year = int(df["year"].max())
-            latest_df = df[df["year"] == latest_year]
-            base_target_val = float(latest_df[target].mean()) if len(latest_df) > 0 else float(sub_df[target].mean())
+        # Historical baseline projection & empirical annual trend (CAGR)
+        year_col = next((c for c in df.columns if c.lower() in ("year", "yr", "period")), None)
+        organic_growth = 0.035  # fallback annual baseline rate
+        growth_source = "calibrated baseline assumption (3.5%/yr)"
+
+        if year_col is not None:
+            yr_series = pd.to_numeric(df[year_col], errors="coerce")
+            valid_yr_df = df.assign(_yr=yr_series).dropna(subset=["_yr", target])
+            if len(valid_yr_df) > 0:
+                latest_year = int(valid_yr_df["_yr"].max())
+                latest_df = valid_yr_df[valid_yr_df["_yr"] == latest_year]
+                base_target_val = float(latest_df[target].mean()) if len(latest_df) > 0 else float(sub_df[target].mean())
+
+                yearly_means = valid_yr_df.groupby("_yr")[target].mean().sort_index()
+                if len(yearly_means) >= 3:
+                    first_yr = float(yearly_means.index[0])
+                    last_yr = float(yearly_means.index[-1])
+                    first_val = float(yearly_means.iloc[0])
+                    last_val = float(yearly_means.iloc[-1])
+                    span = last_yr - first_yr
+                    if span > 0 and first_val > 0 and last_val > 0:
+                        raw_cagr = (last_val / first_val) ** (1.0 / span) - 1.0
+                        if np.isfinite(raw_cagr):
+                            organic_growth = max(-0.05, min(0.10, float(raw_cagr)))
+                            growth_source = f"empirical historical CAGR ({round(organic_growth * 100, 2)}%/yr)"
+            else:
+                latest_year = req.baseline_year
+                base_target_val = float(sub_df[target].mean())
         else:
             latest_year = req.baseline_year
             base_target_val = float(sub_df[target].mean())
-
-        # Baseline organic growth rate per year (e.g., 3.2% CAGR)
-        organic_growth = 0.035
         
         years = []
         baseline_vals = []
@@ -85,6 +104,7 @@ class ScenarioSimulator:
             
         assumptions = [
             "Ceteris Paribus: Macroeconomic, demographic, and geopolitical factors remain stable across the simulation horizon.",
+            f"Baseline Organic Trend: Projected using {growth_source}.",
             f"Policy Elasticity: A 1% sustained shift in '{policy}' corresponds to a {round(elasticity, 3)}% shift in '{target}'.",
             f"Lag Dynamics: Structural policy implementation incorporates a {req.lag_years}-year gestation lag before full systemic returns manifest.",
             "Historical Variance Preservation: Uncertainty bands expand non-linearly with forecast distance (σ * sqrt(t))."
